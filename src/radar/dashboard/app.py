@@ -22,10 +22,15 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# 2. CSS ULTRA COMPACTO: MÁXIMA DENSIDADE E CONTROLE DA SIDEBAR RESILIENTE
+# 2. CSS ULTRA COMPACTO: TEMA ESCURO COERENTE, ALTA DENSIDADE E FONTES NÍTIDAS
 # ==============================================================================
 st.markdown("""
 <style>
+    /* 1. Variáveis e bordas coerentes */
+    :root {
+        --app-border: rgba(128, 128, 128, 0.25);
+    }
+
     /* Container principal ocupando 100% da largura útil sem margens mortas */
     .block-container {
         padding-top: 0.25rem !important;
@@ -35,7 +40,7 @@ st.markdown("""
         max-width: 100% !important;
     }
 
-    /* Header superior: altura zero para não roubar espaço, preservando controles */
+    /* Header superior: altura zero para economizar espaço vertical */
     header[data-testid="stHeader"] {
         background: transparent !important;
         height: 0px !important;
@@ -45,7 +50,7 @@ st.markdown("""
         display: none !important;
     }
 
-    /* Botão de abrir/fechar a barra lateral SEMPRE visível e estilizado */
+    /* Botão de abrir/fechar a barra lateral: 100% visível e integrado ao tema */
     div[data-testid="stSidebarCollapsedControl"] {
         display: flex !important;
         visibility: visible !important;
@@ -54,11 +59,15 @@ st.markdown("""
         top: 6px !important;
         left: 6px !important;
         z-index: 999999 !important;
-        background-color: #ffffff !important;
-        border: 1px solid #cbd5e1 !important;
+        background-color: var(--secondary-background-color, #1e293b) !important;
+        color: var(--text-color, #f8fafc) !important;
+        border: 1px solid var(--app-border) !important;
         border-radius: 4px !important;
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15) !important;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25) !important;
         padding: 2px !important;
+    }
+    div[data-testid="stSidebarCollapsedControl"] button {
+        color: var(--text-color, #f8fafc) !important;
     }
 
     /* Reduz espaçamentos de títulos e textos */
@@ -67,10 +76,10 @@ st.markdown("""
         margin-bottom: 0.2rem !important;
     }
 
-    /* Barra lateral estilizada (260px) */
+    /* Barra lateral estilizada com a mesma paleta elegante */
     section[data-testid="stSidebar"] {
-        background-color: #f8fafc !important;
-        border-right: 1px solid #e2e8f0 !important;
+        background-color: var(--secondary-background-color, #1e293b) !important;
+        border-right: 1px solid var(--app-border) !important;
         padding-top: 0.5rem !important;
     }
     section[data-testid="stSidebar"][aria-expanded="true"] {
@@ -79,7 +88,14 @@ st.markdown("""
         max-width: 260px !important;
     }
 
-    /* Reduz espaçamento vertical entre widgets da sidebar */
+    /* Labels e textos da sidebar legíveis e com alto contraste */
+    section[data-testid="stSidebar"] label {
+        font-size: 11px !important;
+        font-weight: 600 !important;
+        margin-bottom: 2px !important;
+        color: var(--text-color, #f8fafc) !important;
+        opacity: 0.9 !important;
+    }
     section[data-testid="stSidebar"] div[data-testid="stVerticalBlock"] > div {
         margin-bottom: -10px !important;
     }
@@ -88,12 +104,6 @@ st.markdown("""
     section[data-testid="stSidebar"] .stTextInput {
         margin-bottom: 2px !important;
     }
-    section[data-testid="stSidebar"] label {
-        font-size: 11px !important;
-        font-weight: 600 !important;
-        margin-bottom: 2px !important;
-        color: #334155 !important;
-    }
     section[data-testid="stSidebar"] input,
     section[data-testid="stSidebar"] select,
     section[data-testid="stSidebar"] div[data-baseweb="select"] {
@@ -101,7 +111,7 @@ st.markdown("""
         min-height: 30px !important;
     }
 
-    /* Pílulas de filtro de tipo de imóvel */
+    /* Pílulas de filtro de tipo de imóvel integradas */
     div[data-testid="stPills"] {
         margin-top: 2px !important;
         margin-bottom: 6px !important;
@@ -116,7 +126,7 @@ st.markdown("""
         border-radius: 14px !important;
     }
 
-    /* Tabela ocupando 100% e com altura preenchendo a tela */
+    /* Tabela ocupando 100% da tela */
     div[data-testid="stDataFrame"] {
         width: 100% !important;
     }
@@ -134,13 +144,13 @@ st.markdown("""
         border-radius: 4px !important;
     }
 
-    /* Estilização do container do rodapé fixo */
+    /* Rodapé fixo na cor e estilo do tema */
     div[data-testid="stBottom"] {
-        background-color: #ffffff !important;
-        border-top: 1px solid #cbd5e1 !important;
+        background-color: var(--secondary-background-color, #1e293b) !important;
+        border-top: 1px solid var(--app-border) !important;
         padding: 6px 14px 6px 14px !important;
         z-index: 9999 !important;
-        box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.05) !important;
+        box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.2) !important;
     }
     div[data-testid="stBottom"] > div {
         max-width: 100% !important;
@@ -151,7 +161,7 @@ st.markdown("""
     }
     .footer-status-text {
         font-size: 11.5px !important;
-        color: #334155 !important;
+        color: var(--text-color, #f8fafc) !important;
         white-space: nowrap !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
@@ -193,7 +203,8 @@ dt_str = (
 # ==============================================================================
 with st.sidebar:
     st.markdown(
-        "<div style='font-size: 12px; font-weight: 700; color: #1e293b; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;'>⚙️ Filtros & Ordenação</div>",
+        "<div style='font-size: 12px; font-weight: 700; color: var(--text-color, #f8fafc); "
+        "text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;'>⚙️ Filtros &amp; Ordenação</div>",
         unsafe_allow_html=True,
     )
 
@@ -299,13 +310,16 @@ with st.sidebar:
 # CABEÇALHO ULTRA COMPACTO E PÍLULAS DE FILTRO POR TIPO DE IMÓVEL
 # ==============================================================================
 st.markdown(
-    "<div style='display: flex; justify-content: space-between; align-items: center; padding: 2px 4px 4px 4px; border-bottom: 1px solid #e2e8f0; margin-bottom: 4px;'>"
+    "<div style='display: flex; justify-content: space-between; align-items: center; "
+    "padding: 2px 4px 4px 4px; border-bottom: 1px solid var(--app-border, rgba(128,128,128,0.25)); margin-bottom: 4px;'>"
     "  <div style='display: flex; align-items: center; gap: 8px;'>"
-    "    <span style='font-size: 13px; font-weight: 700; color: #0f172a; letter-spacing: 0.3px;'>🏠 RADAR IMOBILIÁRIO SP</span>"
-    "    <span style='font-size: 11px; color: #64748b; background: #f1f5f9; padding: 1px 6px; border-radius: 3px; border: 1px solid #e2e8f0;'>Painel Operacional</span>"
-    "    <span style='font-size: 10.5px; color: #0284c7; background: #e0f2fe; padding: 1px 6px; border-radius: 3px;'>💡 Clique no título de qualquer coluna para alternar ordem crescente/decrescente</span>"
+    "    <span style='font-size: 13px; font-weight: 700; color: var(--text-color, #f8fafc); letter-spacing: 0.3px;'>🏠 RADAR IMOBILIÁRIO SP</span>"
+    "    <span style='font-size: 11px; color: var(--text-color, #cbd5e1); background: rgba(128,128,128,0.15); "
+    "          padding: 1px 6px; border-radius: 3px; border: 1px solid var(--app-border, rgba(128,128,128,0.25));'>Painel Operacional</span>"
+    "    <span style='font-size: 10.5px; color: #38bdf8; background: rgba(56,189,248,0.12); "
+    "          border: 1px solid rgba(56,189,248,0.25); padding: 1px 6px; border-radius: 3px;'>💡 Clique no título de qualquer coluna para alternar ordem crescente/decrescente</span>"
     "  </div>"
-    "  <div style='font-size: 11.5px; color: #64748b;'>"
+    "  <div style='font-size: 11.5px; color: var(--text-color, #94a3b8);'>"
     "    São Paulo (Capital)"
     "  </div>"
     "</div>",
