@@ -1,13 +1,22 @@
 from ..models.source import Source
 from .base import BaseCollector
+from .chavesnamao_collector import ChavesNaMaoCollector
 from .fixture_source import FixtureCollector
 from .http_html import HttpHtmlCollector
+from .lopes_collector import LopesCollector
 
 
 def get_collector_for_source(source: Source) -> BaseCollector:
-    if source.connector_type == "fixture":
+    connector = (source.connector_type or "").lower()
+    domain = (source.domain or "").lower()
+
+    if connector == "lopes" or "lopes.com.br" in domain:
+        return LopesCollector(source)
+    elif connector == "chavesnamao" or "chavesnamao.com.br" in domain:
+        return ChavesNaMaoCollector(source)
+    elif connector == "fixture":
         return FixtureCollector(source)
-    elif source.connector_type == "http_html":
+    elif connector == "http_html":
         return HttpHtmlCollector(source)
     else:
         return FixtureCollector(source)
