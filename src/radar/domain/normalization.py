@@ -12,27 +12,43 @@ def parse_brl_price(text: str | None) -> int | None:
     'R$ 2.500/mês' -> 250000
     '500 mil' -> 50000000
     '1,2 milhão' -> 120000000
+    'Casa com 3 dorms por R$ 450.000' -> 45000000
     Retorna None se o campo for vazio ou inválido.
     """
     if not text:
         return None
-    raw = str(text).strip().lower()
-    if not raw or raw in ("consulte", "sob consulta", "a consultar", "preço sob consulta"):
+    raw = str(text).strip()
+    if not raw or raw.lower() in ("consulte", "sob consulta", "a consultar", "preço sob consulta"):
         return None
+
+    # 1. Se tem R$ ou RS explícito, captura o valor numérico que vem IMEDIATAMENTE após
+    m_rs = re.search(r"(?:r\$|\brs)\s*([\d\.,]+(?:\s*(?:milh[õo]es|milh[aã]o|mil|mi|k))?)", raw, re.IGNORECASE)
+    if m_rs:
+        target = m_rs.group(1).strip()
+    else:
+        # 2. Padrão com 'milhão' ou 'mil' (ex: '1,5 milhão', '500 mil')
+        m_word = re.search(r"(\d+(?:[\.,]\d+)?\s*(?:milh[õo]es|milh[aã]o|mil|mi|k))", raw, re.IGNORECASE)
+        if m_word:
+            target = m_word.group(1).strip()
+        else:
+            # 3. Número simples isolado (ex: '520.000' ou '2.500,50')
+            cleaned = re.sub(r"(r\$|\brs|reais|/mês|/mes|/ano|\s)", "", raw, flags=re.IGNORECASE)
+            m_num = re.search(r"[\d\.,]+", cleaned)
+            if not m_num:
+                return None
+            target = m_num.group(0)
 
     multiplier = 1
-    if "milhão" in raw or "milhao" in raw or "mi " in raw or raw.endswith(" mi"):
+    lower_target = target.lower()
+    if re.search(r"\b(milh[õo]es|milh[aã]o|mi)\b", lower_target):
         multiplier = 1_000_000
-    elif "mil" in raw or " k" in raw or raw.endswith("k"):
+    elif re.search(r"\b(mil|k)\b", lower_target) or lower_target.endswith("k"):
         multiplier = 1_000
 
-    # Limpar texto irrelevante
-    cleaned = re.sub(r"(r\$|reais|/mês|/mes|/ano|\s)", "", raw)
-    # Extrair apenas números, pontos e vírgulas
-    match = re.search(r"[\d\.,]+", cleaned)
-    if not match:
+    num_match = re.search(r"[\d\.,]+", target)
+    if not num_match:
         return None
-    num_str = match.group(0)
+    num_str = num_match.group(0)
 
     # Tratamento de pontuação brasileira: 500.000,00 ou 500,00 ou 500.000
     if "," in num_str and "." in num_str:
@@ -41,7 +57,7 @@ def parse_brl_price(text: str | None) -> int | None:
         parts = num_str.split(".")
         if len(parts[-1]) == 3:  # Separador de milhar: 500.000
             num_str = num_str.replace(".", "")
-        elif len(parts[-1]) == 2:  # Decimal estilo americano: 500.00
+        elif len(parts[-1]) == 2:  # Decimal: 500.00
             pass
         else:
             num_str = num_str.replace(".", "")

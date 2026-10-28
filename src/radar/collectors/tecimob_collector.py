@@ -91,7 +91,13 @@ class TecimobCollector(BaseCollector):
                     parts = href.strip("/").split("/")
                     ext_id = parts[-1] if parts else f"tec-{len(seen_urls)}"
 
-                    title = tokens[0] if len(tokens) > 0 else f"Imóvel em São Paulo ({self.source.name})"
+                    # Extrai título legível ignorando contadores curtos como badges de foto ('18', '22')
+                    candidates_title = [
+                        t for t in tokens
+                        if not (t.isdigit() and len(t) <= 3)
+                        and t.lower() not in ("venda", "locação", "aluguel")
+                    ]
+                    title = candidates_title[0] if candidates_title else (tokens[0] if tokens else f"Imóvel em São Paulo ({self.source.name})")
                     price = None
                     area = None
                     quartos = None

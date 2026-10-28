@@ -162,7 +162,7 @@ dt_str = (
 # ==============================================================================
 with st.sidebar:
     st.markdown(
-        "<div style='font-size: 12px; font-weight: 700; color: #1e293b; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;'>⚙️ Filtros</div>",
+        "<div style='font-size: 12px; font-weight: 700; color: #1e293b; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;'>⚙️ Filtros & Ordenação</div>",
         unsafe_allow_html=True,
     )
 
@@ -215,6 +215,23 @@ with st.sidebar:
             key="sb_vg",
         )
 
+    col_ord1, col_ord2 = st.columns(2)
+    with col_ord1:
+        f_ord_col = st.selectbox(
+            "Ordenar por",
+            options=["Preço/m²", "Preço", "Área", "Bairro", "Quartos"],
+            index=0,
+            key="sb_ord_col",
+            help="Também é possível clicar diretamente no título da coluna na tabela",
+        )
+    with col_ord2:
+        f_ord_dir = st.selectbox(
+            "Ordem",
+            options=["Crescente (▲)", "Decrescente (▼)"],
+            index=0,
+            key="sb_ord_dir",
+        )
+
     f_busca = st.text_input(
         "🔍 Busca Livre",
         placeholder="Rua, condomínio, código...",
@@ -237,6 +254,8 @@ with st.sidebar:
             "sb_tipo",
             "sb_qto",
             "sb_vg",
+            "sb_ord_col",
+            "sb_ord_dir",
             "sb_busca",
             "sb_fonte",
         ]:
@@ -302,6 +321,7 @@ st.markdown(
     f"  <div style='display: flex; align-items: center; gap: 8px;'>"
     f"    <span style='font-size: 13px; font-weight: 700; color: #0f172a; letter-spacing: 0.3px;'>🏠 RADAR IMOBILIÁRIO SP</span>"
     f"    <span style='font-size: 11px; color: #64748b; background: #f1f5f9; padding: 1px 6px; border-radius: 3px; border: 1px solid #e2e8f0;'>Painel Operacional</span>"
+    f"    <span style='font-size: 10.5px; color: #0284c7; background: #e0f2fe; padding: 1px 6px; border-radius: 3px;'>💡 Clique no título de qualquer coluna para ordenar ▲/▼</span>"
     f"  </div>"
     f"  <div style='font-size: 11.5px; color: #64748b;'>"
     f"    São Paulo (Capital) &bull; <b>{total_itens}</b> imóveis selecionados"
@@ -321,9 +341,15 @@ for it in items:
         else ((it.rent_price / 100) if it.rent_price else None)
     )
     val_m2 = (it.price_per_m2 / 100) if it.price_per_m2 else None
+
+    # Fallback de cálculo caso não esteja gravado em banco mas haja preço e área
+    if val_m2 is None and val_preco and it.area_useful_m2 and it.area_useful_m2 > 0:
+        val_m2 = round(val_preco / it.area_useful_m2, 2)
+
     comp_pct = int(it.data_completeness * 100) if it.data_completeness else 0
 
     table_data.append({
+        "Op.": "Venda" if it.operation == "sale" else "Aluguel",
         "Título": it.title or "",
         "Bairro": it.neighborhood or "",
         "Preço": float(val_preco) if val_preco is not None else None,
@@ -339,6 +365,7 @@ for it in items:
 df = pd.DataFrame(
     table_data,
     columns=[
+        "Op.",
         "Título",
         "Bairro",
         "Preço",
@@ -356,9 +383,19 @@ if not df.empty:
     df["Quartos"] = pd.to_numeric(df["Quartos"]).astype("Int64")
     df["Vagas"] = pd.to_numeric(df["Vagas"]).astype("Int64")
 
+    # Ordenação configurada na barra lateral com valores nulos sempre no final
+    if f_ord_col in df.columns:
+        is_asc = f_ord_dir.startswith("Crescente")
+        df = df.sort_values(by=f_ord_col, ascending=is_asc, na_position="last")
+
 st.dataframe(
     df,
     column_config={
+        "Op.": st.column_config.TextColumn(
+            "Op.",
+            width="small",
+            help="Operação: Venda ou Aluguel",
+        ),
         "Título": st.column_config.TextColumn(
             "Título",
             width="large",
@@ -372,19 +409,19 @@ st.dataframe(
             "Preço",
             format="R$ %d",
             width="small",
-            help="Clique para ordenar crescente/decrescente",
+            help="Clique para ordenar crescente ou decrescente",
         ),
         "Preço/m²": st.column_config.NumberColumn(
             "Preço/m²",
             format="R$ %d",
             width="small",
-            help="Clique para ordenar crescente/decrescente",
+            help="Clique para ordenar crescente ou decrescente",
         ),
         "Área": st.column_config.NumberColumn(
             "Área",
             format="%d m²",
             width="small",
-            help="Clique para ordenar crescente/decrescente",
+            help="Clique para ordenar crescente ou decrescente",
         ),
         "Quartos": st.column_config.NumberColumn(
             "Quartos",
@@ -455,6 +492,8 @@ with footer_container:
                 "sb_tipo",
                 "sb_qto",
                 "sb_vg",
+                "sb_ord_col",
+                "sb_ord_dir",
                 "sb_busca",
                 "sb_fonte",
             ]:

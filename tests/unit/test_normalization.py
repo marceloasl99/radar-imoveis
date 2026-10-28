@@ -13,6 +13,9 @@ def test_parse_brl_price():
     assert parse_brl_price("R$ 2.500/mês") == 250000
     assert parse_brl_price("500 mil") == 50000000
     assert parse_brl_price("1,2 milhão") == 120000000
+    assert parse_brl_price("Casa com 3 dormitórios à venda por R$ 450.000,00") == 45000000
+    assert parse_brl_price("Apartamento com 2 quartos por R$ 1.200/mês") == 120000
+    assert parse_brl_price("Vitória Flats ... RS4000/id-47822834/") == 400000
     assert parse_brl_price("consulte") is None
     assert parse_brl_price("") is None
     assert parse_brl_price(None) is None

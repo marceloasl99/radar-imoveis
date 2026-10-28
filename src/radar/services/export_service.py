@@ -34,7 +34,8 @@ def export_listings_to_csv(listings: list[Listing]) -> str:
     writer.writerow(headers)
 
     for item in listings:
-        price_brl = f"{item.price / 100:,.2f}" if item.price else ""
+        eff_p = item.price if item.price else item.rent_price
+        price_brl = f"{eff_p / 100:,.2f}" if eff_p else ""
         price_m2_brl = f"{item.price_per_m2 / 100:,.2f}" if item.price_per_m2 else ""
 
         def sanitize_cell(val):
