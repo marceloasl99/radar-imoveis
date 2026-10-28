@@ -12,7 +12,7 @@ from radar.services.collection_service import CollectionService
 from radar.services.export_service import export_listings_to_csv
 
 # ==============================================================================
-# 1. CONFIGURAÇÃO DA PÁGINA (WIDE MODE PARA TELA INTEIRA)
+# 1. CONFIGURAÇÃO DA PÁGINA (WIDE MODE PARA TELA INTEIRA E SIDEBAR EXPANDIDA)
 # ==============================================================================
 st.set_page_config(
     page_title="Radar Imobiliário SP",
@@ -22,7 +22,7 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# 2. CSS ULTRA COMPACTO: MÁXIMA DENSIDADE DE DADOS E RODAPÉ FIXO
+# 2. CSS ULTRA COMPACTO: MÁXIMA DENSIDADE E CONTROLE DA SIDEBAR RESILIENTE
 # ==============================================================================
 st.markdown("""
 <style>
@@ -35,9 +35,30 @@ st.markdown("""
         max-width: 100% !important;
     }
 
-    /* Oculta o cabeçalho nativo vazio do Streamlit */
+    /* Header superior: altura zero para não roubar espaço, preservando controles */
     header[data-testid="stHeader"] {
+        background: transparent !important;
+        height: 0px !important;
+        min-height: 0px !important;
+    }
+    header[data-testid="stHeader"] div[data-testid="stToolbar"] {
         display: none !important;
+    }
+
+    /* Botão de abrir/fechar a barra lateral SEMPRE visível e estilizado */
+    div[data-testid="stSidebarCollapsedControl"] {
+        display: flex !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        position: fixed !important;
+        top: 6px !important;
+        left: 6px !important;
+        z-index: 999999 !important;
+        background-color: #ffffff !important;
+        border: 1px solid #cbd5e1 !important;
+        border-radius: 4px !important;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15) !important;
+        padding: 2px !important;
     }
 
     /* Reduz espaçamentos de títulos e textos */
@@ -46,19 +67,16 @@ st.markdown("""
         margin-bottom: 0.2rem !important;
     }
 
-    /* Sidebar compacta de 260px */
+    /* Barra lateral estilizada (260px) */
     section[data-testid="stSidebar"] {
-        width: 260px !important;
-        min-width: 260px !important;
-        max-width: 260px !important;
         background-color: #f8fafc !important;
         border-right: 1px solid #e2e8f0 !important;
         padding-top: 0.5rem !important;
     }
-    @media (min-width: 576px) {
-        section[data-testid="stSidebar"] ~ .main {
-            margin-left: 260px !important;
-        }
+    section[data-testid="stSidebar"][aria-expanded="true"] {
+        width: 260px !important;
+        min-width: 260px !important;
+        max-width: 260px !important;
     }
 
     /* Reduz espaçamento vertical entre widgets da sidebar */
@@ -83,12 +101,27 @@ st.markdown("""
         min-height: 30px !important;
     }
 
+    /* Pílulas de filtro de tipo de imóvel */
+    div[data-testid="stPills"] {
+        margin-top: 2px !important;
+        margin-bottom: 6px !important;
+        gap: 6px !important;
+    }
+    div[data-testid="stPills"] button {
+        padding: 2px 10px !important;
+        font-size: 11.5px !important;
+        min-height: 26px !important;
+        height: 26px !important;
+        line-height: 1 !important;
+        border-radius: 14px !important;
+    }
+
     /* Tabela ocupando 100% e com altura preenchendo a tela */
     div[data-testid="stDataFrame"] {
         width: 100% !important;
     }
     div[data-testid="stDataFrame"] > div {
-        max-height: calc(100vh - 110px) !important;
+        max-height: calc(100vh - 140px) !important;
     }
 
     /* Botões compactos de alta densidade */
@@ -137,17 +170,15 @@ sources = source_repo.list_all()
 source_map = {s.id: s.name for s in sources}
 approved_sources = [s for s in sources if s.status == SourceStatus.APPROVED]
 
-# Opções dinâmicas para os filtros
+# Opções dinâmicas de bairros e tipos
 bairros_db = sorted({
     b[0]
     for b in session.execute(select(Listing.neighborhood)).all()
     if b[0] and b[0] != "Desconhecido"
 })
-tipos_db = sorted({
-    t[0].capitalize()
-    for t in session.execute(select(Listing.property_type)).all()
-    if t[0]
-})
+
+TIPOS_DISPONIVEIS = ["Todos", "Apartamento", "Casa", "Comercial", "Terreno", "Cobertura"]
+
 last_updated_dt = session.scalar(
     select(func.max(Listing.updated_at)).where(Listing.status == "active")
 )
@@ -192,9 +223,9 @@ with st.sidebar:
             key="sb_op",
         )
     with col_op2:
-        f_tipo = st.selectbox(
+        f_tipo_sidebar = st.selectbox(
             "Tipo",
-            options=["Todos"] + tipos_db,
+            options=TIPOS_DISPONIVEIS,
             index=0,
             key="sb_tipo",
         )
@@ -252,6 +283,7 @@ with st.sidebar:
             "sb_pmax",
             "sb_op",
             "sb_tipo",
+            "pill_tipo",
             "sb_qto",
             "sb_vg",
             "sb_ord_col",
@@ -262,6 +294,35 @@ with st.sidebar:
             if k in st.session_state:
                 del st.session_state[k]
         st.rerun()
+
+# ==============================================================================
+# CABEÇALHO ULTRA COMPACTO E PÍLULAS DE FILTRO POR TIPO DE IMÓVEL
+# ==============================================================================
+st.markdown(
+    "<div style='display: flex; justify-content: space-between; align-items: center; padding: 2px 4px 4px 4px; border-bottom: 1px solid #e2e8f0; margin-bottom: 4px;'>"
+    "  <div style='display: flex; align-items: center; gap: 8px;'>"
+    "    <span style='font-size: 13px; font-weight: 700; color: #0f172a; letter-spacing: 0.3px;'>🏠 RADAR IMOBILIÁRIO SP</span>"
+    "    <span style='font-size: 11px; color: #64748b; background: #f1f5f9; padding: 1px 6px; border-radius: 3px; border: 1px solid #e2e8f0;'>Painel Operacional</span>"
+    "    <span style='font-size: 10.5px; color: #0284c7; background: #e0f2fe; padding: 1px 6px; border-radius: 3px;'>💡 Clique no título de qualquer coluna para alternar ordem crescente/decrescente</span>"
+    "  </div>"
+    "  <div style='font-size: 11.5px; color: #64748b;'>"
+    "    São Paulo (Capital)"
+    "  </div>"
+    "</div>",
+    unsafe_allow_html=True,
+)
+
+# Filtro rápido de tipo de imóvel em pílulas logo acima da tabela (sempre visível)
+tipo_pills = st.pills(
+    "Tipo de Imóvel",
+    options=TIPOS_DISPONIVEIS,
+    default=st.session_state.get("pill_tipo", "Todos"),
+    key="pill_tipo",
+    label_visibility="collapsed",
+)
+
+# Sincronização entre as pílulas rápidas do topo e a sidebar
+effective_tipo = tipo_pills if (tipo_pills and tipo_pills != "Todos") else f_tipo_sidebar
 
 # ==============================================================================
 # FILTRAGEM DOS DADOS NO BANCO
@@ -276,8 +337,8 @@ elif f_op == "Aluguel":
 if f_bairro != "Todos os Bairros":
     stmt = stmt.where(Listing.neighborhood == f_bairro)
 
-if f_tipo != "Todos":
-    stmt = stmt.where(Listing.property_type == f_tipo.lower())
+if effective_tipo and effective_tipo != "Todos":
+    stmt = stmt.where(Listing.property_type == effective_tipo.lower())
 
 if f_fonte != "Todas as Fontes":
     for s in approved_sources:
@@ -314,23 +375,6 @@ if f_busca.strip():
 total_itens = len(items)
 
 # ==============================================================================
-# CABEÇALHO ULTRA COMPACTO (1 LINHA DISCRETA NO TOPO)
-# ==============================================================================
-st.markdown(
-    f"<div style='display: flex; justify-content: space-between; align-items: center; padding: 2px 4px 6px 4px; border-bottom: 1px solid #e2e8f0; margin-bottom: 6px;'>"
-    f"  <div style='display: flex; align-items: center; gap: 8px;'>"
-    f"    <span style='font-size: 13px; font-weight: 700; color: #0f172a; letter-spacing: 0.3px;'>🏠 RADAR IMOBILIÁRIO SP</span>"
-    f"    <span style='font-size: 11px; color: #64748b; background: #f1f5f9; padding: 1px 6px; border-radius: 3px; border: 1px solid #e2e8f0;'>Painel Operacional</span>"
-    f"    <span style='font-size: 10.5px; color: #0284c7; background: #e0f2fe; padding: 1px 6px; border-radius: 3px;'>💡 Clique no título de qualquer coluna para ordenar ▲/▼</span>"
-    f"  </div>"
-    f"  <div style='font-size: 11.5px; color: #64748b;'>"
-    f"    São Paulo (Capital) &bull; <b>{total_itens}</b> imóveis selecionados"
-    f"  </div>"
-    f"</div>",
-    unsafe_allow_html=True,
-)
-
-# ==============================================================================
 # ÁREA PRINCIPAL: TABELA DENSA E OTIMIZADA (ST.DATAFRAME)
 # ==============================================================================
 table_data = []
@@ -350,6 +394,7 @@ for it in items:
 
     table_data.append({
         "Op.": "Venda" if it.operation == "sale" else "Aluguel",
+        "Tipo": (it.property_type or "imóvel").capitalize(),
         "Título": it.title or "",
         "Bairro": it.neighborhood or "",
         "Preço": float(val_preco) if val_preco is not None else None,
@@ -366,6 +411,7 @@ df = pd.DataFrame(
     table_data,
     columns=[
         "Op.",
+        "Tipo",
         "Título",
         "Bairro",
         "Preço",
@@ -383,7 +429,7 @@ if not df.empty:
     df["Quartos"] = pd.to_numeric(df["Quartos"]).astype("Int64")
     df["Vagas"] = pd.to_numeric(df["Vagas"]).astype("Int64")
 
-    # Ordenação configurada na barra lateral com valores nulos sempre no final
+    # Ordenação configurada com valores nulos sempre no final
     if f_ord_col in df.columns:
         is_asc = f_ord_dir.startswith("Crescente")
         df = df.sort_values(by=f_ord_col, ascending=is_asc, na_position="last")
@@ -395,6 +441,11 @@ st.dataframe(
             "Op.",
             width="small",
             help="Operação: Venda ou Aluguel",
+        ),
+        "Tipo": st.column_config.TextColumn(
+            "Tipo",
+            width="small",
+            help="Tipo do imóvel (Apartamento, Casa, Comercial, Terreno, etc.)",
         ),
         "Título": st.column_config.TextColumn(
             "Título",
@@ -490,6 +541,7 @@ with footer_container:
                 "sb_pmax",
                 "sb_op",
                 "sb_tipo",
+                "pill_tipo",
                 "sb_qto",
                 "sb_vg",
                 "sb_ord_col",
