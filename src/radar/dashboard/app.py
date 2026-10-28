@@ -9,76 +9,42 @@ from radar.models.source import SourceStatus
 from radar.services.collection_service import CollectionService
 from radar.services.export_service import export_listings_to_csv
 
-# Configuração de tela inteira
+# 1. Configuração inicial obrigatória no modo 'wide'
 st.set_page_config(
-    page_title="Radar Imobiliário",
+    page_title="Radar Imobiliário SP",
     page_icon="🏠",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 
-# CSS para interface operacional Full HD: sem sidebar, margem mínima, tabela de tela inteira
+# 4. CSS customizado para remover margens mortas e forçar 100% de largura
 st.markdown("""
 <style>
-    /* Oculta completamente barra lateral e controles de menu */
-    [data-testid="stSidebar"], [data-testid="collapsedControl"] {
-        display: none !important;
+    /* Força o container principal a usar 100% da largura útil sem margens laterais gigantes */
+    .block-container {
+        padding-top: 1rem !important;
+        padding-bottom: 0.5rem !important;
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+        max-width: 100% !important;
     }
+    /* Oculta cabeçalho vazio padrão do Streamlit */
     header[data-testid="stHeader"] {
         display: none !important;
     }
-    footer {
-        display: none !important;
+    /* Ajusta largura e estilo da barra lateral */
+    section[data-testid="stSidebar"] {
+        width: 320px !important;
+        background-color: #f8fafc !important;
+        border-right: 1px solid #e2e8f0;
     }
-    /* Área útil de 100% da tela */
-    .block-container {
-        padding-top: 6px !important;
-        padding-bottom: 4px !important;
-        padding-left: 10px !important;
-        padding-right: 10px !important;
-        max-width: 100% !important;
+    /* Estilo compacto para inputs da sidebar */
+    section[data-testid="stSidebar"] .stSelectbox,
+    section[data-testid="stSidebar"] .stNumberInput,
+    section[data-testid="stSidebar"] .stTextInput {
+        margin-bottom: 6px !important;
     }
-    /* Menu superior barra contínua */
-    .top-toolbar {
-        background: #f1f5f9;
-        border: 1px solid #cbd5e1;
-        border-radius: 4px;
-        padding: 4px 8px;
-        margin-bottom: 4px;
-    }
-    .toolbar-label {
-        font-size: 11px;
-        font-weight: 600;
-        color: #475569;
-        margin-bottom: 2px;
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-    }
-    /* Estilo super compacto dos inputs do Streamlit */
-    div[data-testid="stTextInput"] input,
-    div[data-testid="stSelectbox"] select,
-    div[data-testid="stNumberInput"] input {
-        height: 30px !important;
-        min-height: 30px !important;
-        font-size: 12px !important;
-        padding: 2px 6px !important;
-        border-radius: 3px !important;
-    }
-    /* Remove espaçamentos extras verticais do Streamlit */
-    div[data-testid="stVerticalBlock"] > div {
-        margin-bottom: 0px !important;
-        gap: 0px !important;
-    }
-    /* Botões compactos */
-    .stButton button {
-        height: 32px !important;
-        min-height: 32px !important;
-        font-size: 12px !important;
-        padding: 2px 10px !important;
-        border-radius: 4px !important;
-        font-weight: 500 !important;
-    }
-    /* Tabela ocupando a largura total */
+    /* Tabela ocupando 100% */
     div[data-testid="stDataFrame"] {
         width: 100% !important;
     }
@@ -92,7 +58,7 @@ sources = source_repo.list_all()
 source_map = {s.id: s.name for s in sources}
 approved_sources = [s for s in sources if s.status == SourceStatus.APPROVED]
 
-# Extração dinâmica de opções para os filtros
+# Extração dinâmica de opções
 bairros_db = sorted({
     b[0] for b in session.execute(select(Listing.neighborhood)).all()
     if b[0] and b[0] != "Desconhecido"
@@ -103,88 +69,49 @@ tipos_db = sorted({
 })
 
 # ==============================================================================
-# MENU SUPERIOR (TOOLBAR HORIZONTAL OCUPANDO 100% DA LARGURA DA TELA)
+# BARRA LATERAL (SIDEBAR): FILTROS COMPLETOS E ORGANIZADOS
 # ==============================================================================
-col_op, col_bairro, col_tipo, col_pmin, col_pmax, col_qto, col_vg, col_busca = st.columns(
-    [1.1, 2.2, 1.2, 1.1, 1.1, 1.0, 1.0, 2.3]
-)
+with st.sidebar:
+    st.markdown("### 🏠 Filtros de Imóveis")
 
-with col_op:
-    st.markdown("<div class='toolbar-label'>Operação</div>", unsafe_allow_html=True)
-    f_op = st.selectbox(
-        "Op",
-        options=["Todas", "Venda", "Aluguel"],
-        index=0,
-        label_visibility="collapsed",
-    )
-
-with col_bairro:
-    st.markdown("<div class='toolbar-label'>Bairro de São Paulo</div>", unsafe_allow_html=True)
     f_bairro = st.selectbox(
-        "Bairro",
+        "Bairro de São Paulo",
         options=["Todos os Bairros"] + bairros_db,
         index=0,
-        label_visibility="collapsed",
     )
 
-with col_tipo:
-    st.markdown("<div class='toolbar-label'>Tipo do Imóvel</div>", unsafe_allow_html=True)
-    f_tipo = st.selectbox(
-        "Tipo",
-        options=["Todos os Tipos"] + tipos_db,
+    col_p1, col_p2 = st.columns(2)
+    with col_p1:
+        f_pmin = st.number_input("Preço Mín (mil R$)", min_value=0, value=0, step=50)
+    with col_p2:
+        f_pmax = st.number_input("Preço Máx (mil R$)", min_value=0, value=15000, step=100)
+
+    col_op1, col_op2 = st.columns(2)
+    with col_op1:
+        f_op = st.selectbox("Operação", options=["Todas", "Venda", "Aluguel"], index=0)
+    with col_op2:
+        f_tipo = st.selectbox("Tipo de Imóvel", options=["Todos"] + tipos_db, index=0)
+
+    col_q, col_v = st.columns(2)
+    with col_q:
+        f_qto = st.selectbox("Quartos", options=[None, 1, 2, 3, 4], format_func=lambda x: "Todos" if x is None else f"{x}+ Qto")
+    with col_v:
+        f_vg = st.selectbox("Vagas", options=[None, 1, 2, 3], format_func=lambda x: "Todas" if x is None else f"{x}+ Vg")
+
+    f_busca = st.text_input("🔍 Palavra-chave / Rua", placeholder="Ex: Mourato Coelho, Moema...")
+
+    f_fonte = st.selectbox(
+        "Fonte / Imobiliária",
+        options=["Todas as Fontes"] + [s.name for s in approved_sources],
         index=0,
-        label_visibility="collapsed",
     )
 
-with col_pmin:
-    st.markdown("<div class='toolbar-label'>Preço De (mil R$)</div>", unsafe_allow_html=True)
-    f_pmin = st.number_input(
-        "PrecoMin",
-        min_value=0,
-        value=0,
-        step=50,
-        label_visibility="collapsed",
-    )
-
-with col_pmax:
-    st.markdown("<div class='toolbar-label'>Preço Até (mil R$)</div>", unsafe_allow_html=True)
-    f_pmax = st.number_input(
-        "PrecoMax",
-        min_value=0,
-        value=15000,
-        step=100,
-        label_visibility="collapsed",
-    )
-
-with col_qto:
-    st.markdown("<div class='toolbar-label'>Quartos</div>", unsafe_allow_html=True)
-    f_qto = st.selectbox(
-        "Qto",
-        options=[None, 1, 2, 3, 4],
-        format_func=lambda x: "Todos" if x is None else f"{x}+ Qto",
-        label_visibility="collapsed",
-    )
-
-with col_vg:
-    st.markdown("<div class='toolbar-label'>Vagas</div>", unsafe_allow_html=True)
-    f_vg = st.selectbox(
-        "Vg",
-        options=[None, 1, 2, 3],
-        format_func=lambda x: "Todas" if x is None else f"{x}+ Vg",
-        label_visibility="collapsed",
-    )
-
-with col_busca:
-    st.markdown("<div class='toolbar-label'>Pesquisa Livre (Rua, Título, etc.)</div>", unsafe_allow_html=True)
-    f_busca = st.text_input(
-        "Busca",
-        value="",
-        placeholder="Digite rua, condomínio, código...",
-        label_visibility="collapsed",
-    )
+    st.markdown("---")
+    if st.button("🧹 Resetar Filtros", use_container_width=True):
+        st.rerun()
 
 # ==============================================================================
-# FILTRAGEM DOS DADOS
+# FILTRAGEM DOS DADOS NO BANCO
 # ==============================================================================
 stmt = select(Listing).where(Listing.status == "active")
 
@@ -196,8 +123,14 @@ elif f_op == "Aluguel":
 if f_bairro != "Todos os Bairros":
     stmt = stmt.where(Listing.neighborhood == f_bairro)
 
-if f_tipo != "Todos os Tipos":
+if f_tipo != "Todos":
     stmt = stmt.where(Listing.property_type == f_tipo.lower())
+
+if f_fonte != "Todas as Fontes":
+    for s in approved_sources:
+        if s.name == f_fonte:
+            stmt = stmt.where(Listing.source_id == s.id)
+            break
 
 if f_pmin > 0:
     stmt = stmt.where(Listing.price >= (f_pmin * 1000 * 100))
@@ -211,7 +144,6 @@ if f_qto is not None:
 if f_vg is not None:
     stmt = stmt.where(Listing.parking_spaces >= f_vg)
 
-# Consulta banco ordenada por preço padrão
 stmt = stmt.order_by(Listing.price.asc().nullslast())
 items = list(session.scalars(stmt).all())
 
@@ -229,112 +161,122 @@ if f_busca.strip():
 total_itens = len(items)
 
 # ==============================================================================
-# TABELA DE IMÓVEIS (TELA INTEIRA FULL HD - ORDENAÇÃO EXCEL EM CADA COLUNA)
+# ÁREA PRINCIPAL: TABELA MAXIMIZADA (LARGURA 100% E ALTURA AJUSTADA)
 # ==============================================================================
 if total_itens == 0:
-    st.info("Nenhum imóvel corresponde aos filtros selecionados acima.")
+    st.info("Nenhum imóvel corresponde aos filtros selecionados na barra lateral.")
 else:
     table_data = []
     for it in items:
-        # Preço e m² numéricos puros para ordenação precisa de Excel ao clicar no cabeçalho
         val_preco = (it.price / 100) if it.price else ((it.rent_price / 100) if it.rent_price else None)
         val_m2 = (it.price_per_m2 / 100) if it.price_per_m2 else None
-        val_condo = (it.condo_fee / 100) if it.condo_fee else None
+        comp_pct = int(it.data_completeness * 100) if it.data_completeness else 0
 
         table_data.append({
-            "Preço": val_preco,
-            "R$/m²": val_m2,
-            "Bairro": it.neighborhood,
-            "Área": it.area_useful_m2,
-            "Qto": it.bedrooms,
-            "Vg": it.parking_spaces,
-            "Banh": it.bathrooms,
-            "Tipo": it.property_type.capitalize(),
-            "Op": "Venda" if it.operation == "sale" else "Aluguel",
-            "Condo": val_condo,
             "Título": it.title,
-            "Endereço": it.address_public or it.neighborhood,
+            "Bairro": it.neighborhood,
+            "Preço": val_preco,
+            "Preço/m²": val_m2,
+            "Área": it.area_useful_m2,
+            "Quartos": it.bedrooms,
+            "Vagas": it.parking_spaces,
             "Fonte": source_map.get(it.source_id, f"#{it.source_id}"),
-            "Link": it.canonical_url,
+            "Completude": comp_pct,
+            "Link Original": it.canonical_url,
         })
 
     df = pd.DataFrame(table_data)
 
-    # st.dataframe com tipos nativos e máscaras: ao clicar em qualquer cabeçalho,
-    # ordena crescente ou decrescente de imediato como no Excel
+    # 2 e 3. Renderização com use_container_width=True e column_config com larguras amplas
     st.dataframe(
         df,
         column_config={
-            "Link": st.column_config.LinkColumn(
-                "Link",
-                help="Abre o anúncio original em nova aba",
-                display_text="Abrir ↗",
-                width="small",
+            "Título": st.column_config.TextColumn(
+                "Título",
+                width="large",
+                help="Descrição completa do anúncio",
+            ),
+            "Bairro": st.column_config.TextColumn(
+                "Bairro",
+                width="medium",
             ),
             "Preço": st.column_config.NumberColumn(
-                "Preço (R$)",
-                help="Clique para ordenar crescente / decrescente",
+                "Preço",
                 format="R$ %d",
                 width="small",
+                help="Clique para ordenar crescente ou decrescente",
             ),
-            "R$/m²": st.column_config.NumberColumn(
-                "R$/m²",
-                help="Clique para ordenar crescente / decrescente",
+            "Preço/m²": st.column_config.NumberColumn(
+                "Preço/m²",
                 format="R$ %d",
                 width="small",
+                help="Clique para ordenar crescente ou decrescente",
             ),
-            "Bairro": st.column_config.TextColumn("Bairro", width="medium"),
             "Área": st.column_config.NumberColumn(
-                "Área útil",
-                help="Área útil em m²",
+                "Área",
                 format="%d m²",
                 width="small",
+                help="Clique para ordenar crescente ou decrescente",
             ),
-            "Qto": st.column_config.NumberColumn("Qto", format="%d", width="small"),
-            "Vg": st.column_config.NumberColumn("Vg", format="%d", width="small"),
-            "Banh": st.column_config.NumberColumn("Banh", format="%d", width="small"),
-            "Tipo": st.column_config.TextColumn("Tipo", width="small"),
-            "Op": st.column_config.TextColumn("Op", width="small"),
-            "Condo": st.column_config.NumberColumn("Condomínio", format="R$ %d", width="small"),
-            "Título": st.column_config.TextColumn("Título / Descrição do Imóvel", width="large"),
-            "Endereço": st.column_config.TextColumn("Localização / Endereço", width="medium"),
-            "Fonte": st.column_config.TextColumn("Imobiliária / Fonte", width="small"),
+            "Quartos": st.column_config.NumberColumn(
+                "Quartos",
+                format="%d",
+                width="small",
+            ),
+            "Vagas": st.column_config.NumberColumn(
+                "Vagas",
+                format="%d",
+                width="small",
+            ),
+            "Fonte": st.column_config.TextColumn(
+                "Fonte",
+                width="small",
+            ),
+            "Completude": st.column_config.ProgressColumn(
+                "Completude",
+                min_value=0,
+                max_value=100,
+                format="%d%%",
+                width="small",
+            ),
+            "Link Original": st.column_config.LinkColumn(
+                "Link Original",
+                display_text="Abrir anúncio ↗",
+                width="medium",
+                help="Abre o anúncio oficial no site de origem",
+            ),
         },
         use_container_width=True,
         hide_index=True,
-        height=750,  # Ocupa toda a tela Full HD (1080p)
+        height=720,
     )
 
 # ==============================================================================
-# FOOTER: RESUMO E BOTÕES DE AÇÕES
+# FOOTER: MÉTRICAS E OPÇÕES DE EXPORTAÇÃO
 # ==============================================================================
-f_c1, f_c2, f_c3, f_c4, f_c5 = st.columns([4.0, 1.4, 1.4, 1.4, 1.6])
+f_col1, f_col2, f_col3, f_col4 = st.columns([4.0, 1.3, 1.3, 1.6])
 
-with f_c1:
+with f_col1:
     precos_validos = [it.price / 100 for it in items if it.price]
     m2_validos = [it.price_per_m2 / 100 for it in items if it.price_per_m2]
     p_med = (sum(precos_validos) / len(precos_validos)) if precos_validos else 0
     m2_med = (sum(m2_validos) / len(m2_validos)) if m2_validos else 0
     st.markdown(
-        f"<div style='font-size: 13px; color: #1e293b; padding-top: 6px; font-weight: 500;'>"
-        f"<b>{total_itens}</b> imóveis exibidos &nbsp;|&nbsp; "
-        f"Preço Médio: <b>R$ {p_med:,.0f}</b> &nbsp;|&nbsp; "
-        f"Valor Médio do m²: <b>R$ {m2_med:,.0f}</b> &nbsp;|&nbsp; "
-        f"<b>{len(sources)}</b> fontes monitoradas em São Paulo"
+        f"<div style='font-size: 13px; color: #334155; padding-top: 6px; font-weight: 500;'>"
+        f"<b>{total_itens}</b> imóveis listados &nbsp;|&nbsp; "
+        f"Preço médio: <b>R$ {p_med:,.0f}</b> &nbsp;|&nbsp; "
+        f"Média/m²: <b>R$ {m2_med:,.0f}</b> &nbsp;|&nbsp; "
+        f"Base: <b>{len(sources)}</b> fontes monitoradas"
         f"</div>",
         unsafe_allow_html=True,
     )
 
-with f_c2:
-    if st.button("🧹 Resetar Filtros", use_container_width=True):
-        st.rerun()
-
-with f_c3:
+with f_col2:
     if st.button("🔄 Recarregar", use_container_width=True):
         st.rerun()
 
-with f_c4:
-    if st.button("🚀 Coletar Imóveis", use_container_width=True):
+with f_col3:
+    if st.button("🚀 Coletar", use_container_width=True, help="Executa nova varredura de anúncios"):
         with st.spinner("Buscando anúncios..."):
             svc = CollectionService(session)
             if approved_sources:
@@ -342,11 +284,11 @@ with f_c4:
                 st.toast(f"Coleta concluída! {res.get('found', 0)} encontrados, {res.get('created', 0)} novos.")
                 st.rerun()
 
-with f_c5:
-    csv_str = export_listings_to_csv(items).encode("utf-8")
+with f_col4:
+    csv_bytes = export_listings_to_csv(items).encode("utf-8")
     st.download_button(
         label=f"📥 Exportar CSV ({total_itens})",
-        data=csv_str,
+        data=csv_bytes,
         file_name="imoveis_sp_radar.csv",
         mime="text/csv",
         use_container_width=True,
