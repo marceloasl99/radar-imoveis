@@ -1,16 +1,18 @@
 import logging
 import re
 import time
+
 import httpx
 from bs4 import BeautifulSoup
-from .base import BaseCollector, CollectionResult
-from ..domain.policies import BlockedError
+
 from ..domain.normalization import (
-    parse_brl_price,
-    compute_price_per_m2,
     compute_completeness,
     compute_content_hash,
+    compute_price_per_m2,
+    parse_brl_price,
 )
+from ..domain.policies import BlockedError
+from .base import BaseCollector, CollectionResult
 
 logger = logging.getLogger(__name__)
 
