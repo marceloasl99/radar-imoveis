@@ -1,0 +1,22 @@
+[Unit]
+Description=Radar Imobiliário — Dashboard Streamlit
+After=network.target
+
+[Service]
+Type=simple
+User=radar
+Group=radar
+WorkingDirectory=/opt/radar-imobiliario/app
+Environment="PYTHONPATH=/opt/radar-imobiliario/app/src"
+Environment="RADAR_ENV_FILE=/etc/radar-imobiliario/.env"
+ExecStart=/opt/radar-imobiliario/venv/bin/streamlit run \
+    src/radar/dashboard/app.py \
+    --server.address=127.0.0.1 \
+    --server.port=8501 \
+    --server.headless=true \
+    --server.baseUrlPath=/radar
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

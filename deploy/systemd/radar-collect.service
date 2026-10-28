@@ -1,0 +1,14 @@
+[Unit]
+Description=Radar Imobiliário — Coleta Agendada de Anúncios
+After=network.target
+
+[Service]
+Type=oneshot
+User=radar
+Group=radar
+WorkingDirectory=/opt/radar-imobiliario/app
+Environment="PYTHONPATH=/opt/radar-imobiliario/app/src"
+Environment="RADAR_ENV_FILE=/etc/radar-imobiliario/.env"
+ExecStart=/opt/radar-imobiliario/venv/bin/radar collect
+StandardOutput=journal
+StandardError=journal
