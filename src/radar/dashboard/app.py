@@ -12,129 +12,86 @@ from radar.services.collection_service import CollectionService
 from radar.services.export_service import export_listings_to_csv
 
 # ==============================================================================
-# 1. CONFIGURAÇÃO DA PÁGINA (WIDE MODE PARA TELA INTEIRA E SIDEBAR EXPANDIDA)
+# 1. CONFIGURAÇÃO DA PÁGINA (WIDE MODE, SEM BARRA LATERAL)
 # ==============================================================================
 st.set_page_config(
     page_title="Radar Imobiliário SP",
     page_icon="🏠",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 # ==============================================================================
-# 2. CSS ULTRA COMPACTO: TEMA ESCURO COERENTE, ALTA DENSIDADE E FONTES NÍTIDAS
+# 2. CSS: MENU SUPERIOR FIXO, SEM MENU LATERAL, TABELA CENTRAL E SEM JANELA DUPLA
 # ==============================================================================
 st.markdown("""
 <style>
-    /* 1. Variáveis e bordas coerentes */
-    :root {
-        --app-border: rgba(128, 128, 128, 0.25);
+    /* 1. Oculta completamente a barra lateral esquerda */
+    section[data-testid="stSidebar"],
+    div[data-testid="stSidebarCollapsedControl"],
+    button[data-testid="stSidebarCollapseButton"] {
+        display: none !important;
+        visibility: hidden !important;
+        width: 0px !important;
     }
 
-    /* Container principal ocupando 100% da largura útil sem margens mortas */
-    .block-container {
-        padding-top: 0.25rem !important;
-        padding-bottom: 4.5rem !important; /* Espaço para o rodapé fixo não cobrir os dados */
-        padding-left: 0.75rem !important;
-        padding-right: 0.75rem !important;
-        max-width: 100% !important;
-    }
-
-    /* Header superior: altura zero para economizar espaço vertical */
+    /* 2. Oculta cabeçalho nativo vazio do Streamlit */
     header[data-testid="stHeader"] {
-        background: transparent !important;
-        height: 0px !important;
-        min-height: 0px !important;
-    }
-    header[data-testid="stHeader"] div[data-testid="stToolbar"] {
         display: none !important;
     }
 
-    /* Botão de abrir/fechar a barra lateral: 100% visível e integrado ao tema */
-    div[data-testid="stSidebarCollapsedControl"] {
-        display: flex !important;
-        visibility: visible !important;
-        opacity: 1 !important;
+    /* 3. Margens da página principal para acomodar o menu superior fixo */
+    .block-container {
+        padding-top: 52px !important; /* Espaço para o menu superior fixo */
+        padding-bottom: 2rem !important;
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+        max-width: 100% !important;
+    }
+
+    /* 4. Menu Superior Pequeno e Fixo */
+    .st-key-top_fixed_bar {
         position: fixed !important;
-        top: 6px !important;
-        left: 6px !important;
-        z-index: 999999 !important;
+        top: 0 !important;
+        left: 0 !important;
+        right: 0 !important;
+        height: 48px !important;
+        z-index: 99999 !important;
         background-color: var(--secondary-background-color, #1e293b) !important;
-        color: var(--text-color, #f8fafc) !important;
-        border: 1px solid var(--app-border) !important;
-        border-radius: 4px !important;
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25) !important;
-        padding: 2px !important;
+        border-bottom: 1px solid rgba(128, 128, 128, 0.25) !important;
+        padding: 4px 16px !important;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
+        display: flex !important;
+        align-items: center !important;
     }
-    div[data-testid="stSidebarCollapsedControl"] button {
-        color: var(--text-color, #f8fafc) !important;
-    }
-
-    /* Reduz espaçamentos de títulos e textos */
-    h1, h2, h3, h4, p {
-        margin-top: 0 !important;
-        margin-bottom: 0.2rem !important;
+    .st-key-top_fixed_bar div[data-testid="stHorizontalBlock"] {
+        align-items: center !important;
+        gap: 8px !important;
     }
 
-    /* Barra lateral estilizada com a mesma paleta elegante */
-    section[data-testid="stSidebar"] {
-        background-color: var(--secondary-background-color, #1e293b) !important;
-        border-right: 1px solid var(--app-border) !important;
-        padding-top: 0.5rem !important;
-    }
-    section[data-testid="stSidebar"][aria-expanded="true"] {
-        width: 260px !important;
-        min-width: 260px !important;
-        max-width: 260px !important;
-    }
-
-    /* Labels e textos da sidebar legíveis e com alto contraste */
-    section[data-testid="stSidebar"] label {
-        font-size: 11px !important;
-        font-weight: 600 !important;
-        margin-bottom: 2px !important;
-        color: var(--text-color, #f8fafc) !important;
-        opacity: 0.9 !important;
-    }
-    section[data-testid="stSidebar"] div[data-testid="stVerticalBlock"] > div {
-        margin-bottom: -10px !important;
-    }
-    section[data-testid="stSidebar"] .stSelectbox,
-    section[data-testid="stSidebar"] .stNumberInput,
-    section[data-testid="stSidebar"] .stTextInput {
-        margin-bottom: 2px !important;
-    }
-    section[data-testid="stSidebar"] input,
-    section[data-testid="stSidebar"] select,
-    section[data-testid="stSidebar"] div[data-baseweb="select"] {
-        font-size: 12px !important;
-        min-height: 30px !important;
-    }
-
-    /* Pílulas de filtro de tipo de imóvel integradas */
-    div[data-testid="stPills"] {
-        margin-top: 2px !important;
-        margin-bottom: 6px !important;
-        gap: 6px !important;
-    }
-    div[data-testid="stPills"] button {
-        padding: 2px 10px !important;
-        font-size: 11.5px !important;
-        min-height: 26px !important;
-        height: 26px !important;
-        line-height: 1 !important;
-        border-radius: 14px !important;
-    }
-
-    /* Tabela ocupando 100% da tela */
+    /* 5. Tabela na página central (sem janela dentro de janela / sem rolagem interna dupla) */
     div[data-testid="stDataFrame"] {
         width: 100% !important;
     }
     div[data-testid="stDataFrame"] > div {
-        max-height: calc(100vh - 140px) !important;
+        max-height: none !important; /* Remove limitação rígida de altura */
     }
 
-    /* Botões compactos de alta densidade */
+    /* 6. Pílulas de filtro rápidas e compactas */
+    div[data-testid="stPills"] {
+        margin: 0 !important;
+        gap: 4px !important;
+    }
+    div[data-testid="stPills"] button {
+        padding: 2px 10px !important;
+        font-size: 11px !important;
+        min-height: 26px !important;
+        height: 26px !important;
+        line-height: 1 !important;
+        border-radius: 13px !important;
+    }
+
+    /* 7. Botões compactos */
     button[kind="secondary"], button[kind="primary"], .stDownloadButton button {
         padding: 0.2rem 0.5rem !important;
         font-size: 11px !important;
@@ -144,20 +101,13 @@ st.markdown("""
         border-radius: 4px !important;
     }
 
-    /* Rodapé fixo na cor e estilo do tema */
-    div[data-testid="stBottom"] {
+    /* 8. Menu Inferior / Rodapé NÃO FIXO */
+    .st-key-bottom_flow_bar {
+        margin-top: 16px !important;
+        padding: 12px 16px !important;
         background-color: var(--secondary-background-color, #1e293b) !important;
-        border-top: 1px solid var(--app-border) !important;
-        padding: 6px 14px 6px 14px !important;
-        z-index: 9999 !important;
-        box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.2) !important;
-    }
-    div[data-testid="stBottom"] > div {
-        max-width: 100% !important;
-        padding: 0 !important;
-    }
-    div[data-testid="stBottom"] div[data-testid="stHorizontalBlock"] {
-        align-items: center !important;
+        border: 1px solid rgba(128, 128, 128, 0.25) !important;
+        border-radius: 6px !important;
     }
     .footer-status-text {
         font-size: 11.5px !important;
@@ -199,185 +149,171 @@ dt_str = (
 )
 
 # ==============================================================================
-# BARRA LATERAL (SIDEBAR): COMPACTA (260PX) COM FILTROS DE ALTA DENSIDADE
+# 2. MENU SUPERIOR PEQUENO FIXO COM ACESSO AO POPUP DE FILTROS E PÍLULAS
 # ==============================================================================
-with st.sidebar:
-    st.markdown(
-        "<div style='font-size: 12px; font-weight: 700; color: var(--text-color, #f8fafc); "
-        "text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;'>⚙️ Filtros &amp; Ordenação</div>",
-        unsafe_allow_html=True,
-    )
+with st.container(key="top_fixed_bar"):
+    col_brand, col_pills, col_actions = st.columns([2.0, 5.0, 3.0])
 
-    f_bairro = st.selectbox(
-        "Bairro de São Paulo",
-        options=["Todos os Bairros"] + bairros_db,
-        index=0,
-        key="sb_bairro",
-    )
-
-    col_p1, col_p2 = st.columns(2)
-    with col_p1:
-        f_pmin = st.number_input(
-            "Preço Mín (k)", min_value=0, value=0, step=50, key="sb_pmin"
-        )
-    with col_p2:
-        f_pmax = st.number_input(
-            "Preço Máx (k)", min_value=0, value=15000, step=100, key="sb_pmax"
+    with col_brand:
+        st.markdown(
+            "<div style='display: flex; align-items: center; gap: 8px; height: 32px;'>"
+            "  <span style='font-size: 13px; font-weight: 700; color: var(--text-color, #f8fafc);'>🏠 RADAR SP</span>"
+            "  <span style='font-size: 10px; color: #38bdf8; background: rgba(56,189,248,0.12); "
+            "        border: 1px solid rgba(56,189,248,0.25); padding: 1px 5px; border-radius: 3px;'>São Paulo</span>"
+            "</div>",
+            unsafe_allow_html=True,
         )
 
-    col_op1, col_op2 = st.columns(2)
-    with col_op1:
-        f_op = st.selectbox(
-            "Operação",
-            options=["Todas", "Venda", "Aluguel"],
-            index=0,
-            key="sb_op",
-        )
-    with col_op2:
-        f_tipo_sidebar = st.selectbox(
+    with col_pills:
+        # Pílulas rápidas de tipo no menu superior fixo
+        tipo_pills = st.pills(
             "Tipo",
             options=TIPOS_DISPONIVEIS,
-            index=0,
-            key="sb_tipo",
+            default=st.session_state.get("pill_tipo", "Todos"),
+            key="pill_tipo",
+            label_visibility="collapsed",
         )
 
-    col_q, col_v = st.columns(2)
-    with col_q:
-        f_qto = st.selectbox(
-            "Quartos",
-            options=[None, 1, 2, 3, 4],
-            format_func=lambda x: "Todos" if x is None else f"{x}+ Qto",
-            key="sb_qto",
-        )
-    with col_v:
-        f_vg = st.selectbox(
-            "Vagas",
-            options=[None, 1, 2, 3],
-            format_func=lambda x: "Todas" if x is None else f"{x}+ Vg",
-            key="sb_vg",
-        )
+    with col_actions:
+        col_btn_filters, col_stats = st.columns([1.6, 1.4])
 
-    col_ord1, col_ord2 = st.columns(2)
-    with col_ord1:
-        f_ord_col = st.selectbox(
-            "Ordenar por",
-            options=["Preço/m²", "Preço", "Área", "Bairro", "Quartos"],
-            index=0,
-            key="sb_ord_col",
-            help="Também é possível clicar diretamente no título da coluna na tabela",
-        )
-    with col_ord2:
-        f_ord_dir = st.selectbox(
-            "Ordem",
-            options=["Crescente (▲)", "Decrescente (▼)"],
-            index=0,
-            key="sb_ord_dir",
-        )
+        # POPUP com todos os filtros (substitui a barra lateral esquerda)
+        with col_btn_filters, st.popover("⚙️ Filtros", use_container_width=True, help="Abrir filtros de pesquisa"):
+            st.markdown(
+                "<div style='font-size: 12px; font-weight: 700; color: var(--text-color, #f8fafc); "
+                "text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;'>⚙️ Filtros Avançados</div>",
+                unsafe_allow_html=True,
+            )
 
-    f_busca = st.text_input(
-        "🔍 Busca Livre",
-        placeholder="Rua, condomínio, código...",
-        key="sb_busca",
-    )
+            f_bairro = st.selectbox(
+                "Bairro de São Paulo",
+                options=["Todos os Bairros"] + bairros_db,
+                index=0,
+                key="f_bairro",
+            )
 
-    f_fonte = st.selectbox(
-        "Fonte / Imobiliária",
-        options=["Todas as Fontes"] + [s.name for s in approved_sources],
-        index=0,
-        key="sb_fonte",
-    )
+            col_p1, col_p2 = st.columns(2)
+            with col_p1:
+                f_pmin = st.number_input("Preço Mín (mil R$)", min_value=0, value=0, step=50, key="f_pmin")
+            with col_p2:
+                f_pmax = st.number_input("Preço Máx (mil R$)", min_value=0, value=15000, step=100, key="f_pmax")
 
-    if st.button("🧹 Limpar Filtros", use_container_width=True, key="sb_btn_clear"):
-        for k in [
-            "sb_bairro",
-            "sb_pmin",
-            "sb_pmax",
-            "sb_op",
-            "sb_tipo",
-            "pill_tipo",
-            "sb_qto",
-            "sb_vg",
-            "sb_ord_col",
-            "sb_ord_dir",
-            "sb_busca",
-            "sb_fonte",
-        ]:
-            if k in st.session_state:
-                del st.session_state[k]
-        st.rerun()
+            col_op1, col_op2 = st.columns(2)
+            with col_op1:
+                f_op = st.selectbox("Operação", options=["Todas", "Venda", "Aluguel"], index=0, key="f_op")
+            with col_op2:
+                f_tipo_modal = st.selectbox("Tipo de Imóvel", options=TIPOS_DISPONIVEIS, index=0, key="f_tipo_modal")
 
-# ==============================================================================
-# CABEÇALHO ULTRA COMPACTO E PÍLULAS DE FILTRO POR TIPO DE IMÓVEL
-# ==============================================================================
-st.markdown(
-    "<div style='display: flex; justify-content: space-between; align-items: center; "
-    "padding: 2px 4px 4px 4px; border-bottom: 1px solid var(--app-border, rgba(128,128,128,0.25)); margin-bottom: 4px;'>"
-    "  <div style='display: flex; align-items: center; gap: 8px;'>"
-    "    <span style='font-size: 13px; font-weight: 700; color: var(--text-color, #f8fafc); letter-spacing: 0.3px;'>🏠 RADAR IMOBILIÁRIO SP</span>"
-    "    <span style='font-size: 11px; color: var(--text-color, #cbd5e1); background: rgba(128,128,128,0.15); "
-    "          padding: 1px 6px; border-radius: 3px; border: 1px solid var(--app-border, rgba(128,128,128,0.25));'>Painel Operacional</span>"
-    "    <span style='font-size: 10.5px; color: #38bdf8; background: rgba(56,189,248,0.12); "
-    "          border: 1px solid rgba(56,189,248,0.25); padding: 1px 6px; border-radius: 3px;'>💡 Clique no título de qualquer coluna para alternar ordem crescente/decrescente</span>"
-    "  </div>"
-    "  <div style='font-size: 11.5px; color: var(--text-color, #94a3b8);'>"
-    "    São Paulo (Capital)"
-    "  </div>"
-    "</div>",
-    unsafe_allow_html=True,
-)
+            col_q, col_v = st.columns(2)
+            with col_q:
+                f_qto = st.selectbox(
+                    "Quartos",
+                    options=[None, 1, 2, 3, 4],
+                    format_func=lambda x: "Todos" if x is None else f"{x}+ Qto",
+                    key="f_qto",
+                )
+            with col_v:
+                f_vg = st.selectbox(
+                    "Vagas",
+                    options=[None, 1, 2, 3],
+                    format_func=lambda x: "Todas" if x is None else f"{x}+ Vg",
+                    key="f_vg",
+                )
 
-# Filtro rápido de tipo de imóvel em pílulas logo acima da tabela (sempre visível)
-tipo_pills = st.pills(
-    "Tipo de Imóvel",
-    options=TIPOS_DISPONIVEIS,
-    default=st.session_state.get("pill_tipo", "Todos"),
-    key="pill_tipo",
-    label_visibility="collapsed",
-)
+            col_ord1, col_ord2 = st.columns(2)
+            with col_ord1:
+                f_ord_col = st.selectbox(
+                    "Ordenar por",
+                    options=["Preço/m²", "Preço", "Área", "Bairro", "Quartos"],
+                    index=0,
+                    key="f_ord_col",
+                )
+            with col_ord2:
+                f_ord_dir = st.selectbox(
+                    "Ordem",
+                    options=["Crescente (▲)", "Decrescente (▼)"],
+                    index=0,
+                    key="f_ord_dir",
+                )
 
-# Sincronização entre as pílulas rápidas do topo e a sidebar
-effective_tipo = tipo_pills if (tipo_pills and tipo_pills != "Todos") else f_tipo_sidebar
+            f_busca = st.text_input("🔍 Busca Livre", placeholder="Rua, condomínio, código...", key="f_busca")
+
+            f_fonte = st.selectbox(
+                "Fonte / Imobiliária",
+                options=["Todas as Fontes"] + [s.name for s in approved_sources],
+                index=0,
+                key="f_fonte",
+            )
+
+            if st.button("🧹 Limpar Todos os Filtros", use_container_width=True, key="popover_btn_clear"):
+                for k in [
+                    "f_bairro", "f_pmin", "f_pmax", "f_op", "f_tipo_modal",
+                    "pill_tipo", "f_qto", "f_vg", "f_ord_col", "f_ord_dir",
+                    "f_busca", "f_fonte",
+                ]:
+                    if k in st.session_state:
+                        del st.session_state[k]
+                st.rerun()
+
+        with col_stats:
+            st.markdown(
+                f"<div style='line-height: 28px; font-size: 11px; text-align: right; color: #94a3b8;'>"
+                f"Atual: <b style='color:#f8fafc;'>{last_updated_dt.strftime('%H:%M') if last_updated_dt else '—'}</b>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+
+# Tipo efetivo sincronizado
+effective_tipo = tipo_pills if (tipo_pills and tipo_pills != "Todos") else st.session_state.get("f_tipo_modal", "Todos")
 
 # ==============================================================================
 # FILTRAGEM DOS DADOS NO BANCO
 # ==============================================================================
 stmt = select(Listing).where(Listing.status == "active")
 
-if f_op == "Venda":
+f_op_val = st.session_state.get("f_op", "Todas")
+if f_op_val == "Venda":
     stmt = stmt.where(Listing.operation == "sale")
-elif f_op == "Aluguel":
+elif f_op_val == "Aluguel":
     stmt = stmt.where(Listing.operation == "rent")
 
-if f_bairro != "Todos os Bairros":
-    stmt = stmt.where(Listing.neighborhood == f_bairro)
+f_bairro_val = st.session_state.get("f_bairro", "Todos os Bairros")
+if f_bairro_val != "Todos os Bairros":
+    stmt = stmt.where(Listing.neighborhood == f_bairro_val)
 
 if effective_tipo and effective_tipo != "Todos":
     stmt = stmt.where(Listing.property_type == effective_tipo.lower())
 
-if f_fonte != "Todas as Fontes":
+f_fonte_val = st.session_state.get("f_fonte", "Todas as Fontes")
+if f_fonte_val != "Todas as Fontes":
     for s in approved_sources:
-        if s.name == f_fonte:
+        if s.name == f_fonte_val:
             stmt = stmt.where(Listing.source_id == s.id)
             break
 
-if f_pmin > 0:
-    stmt = stmt.where(Listing.price >= (f_pmin * 1000 * 100))
+f_pmin_val = st.session_state.get("f_pmin", 0)
+if f_pmin_val > 0:
+    stmt = stmt.where(Listing.price >= (f_pmin_val * 1000 * 100))
 
-if f_pmax > 0 and f_pmax < 15000:
-    stmt = stmt.where(Listing.price <= (f_pmax * 1000 * 100))
+f_pmax_val = st.session_state.get("f_pmax", 15000)
+if f_pmax_val > 0 and f_pmax_val < 15000:
+    stmt = stmt.where(Listing.price <= (f_pmax_val * 1000 * 100))
 
-if f_qto is not None:
-    stmt = stmt.where(Listing.bedrooms >= f_qto)
+f_qto_val = st.session_state.get("f_qto", None)
+if f_qto_val is not None:
+    stmt = stmt.where(Listing.bedrooms >= f_qto_val)
 
-if f_vg is not None:
-    stmt = stmt.where(Listing.parking_spaces >= f_vg)
+f_vg_val = st.session_state.get("f_vg", None)
+if f_vg_val is not None:
+    stmt = stmt.where(Listing.parking_spaces >= f_vg_val)
 
 stmt = stmt.order_by(Listing.price.asc().nullslast())
 items = list(session.scalars(stmt).all())
 
-# Filtro de texto livre
-if f_busca.strip():
-    b_term = f_busca.strip().lower()
+# Filtro de busca livre
+f_busca_val = st.session_state.get("f_busca", "").strip()
+if f_busca_val:
+    b_term = f_busca_val.lower()
     items = [
         it for it in items
         if b_term in (it.title or "").lower()
@@ -389,7 +325,7 @@ if f_busca.strip():
 total_itens = len(items)
 
 # ==============================================================================
-# ÁREA PRINCIPAL: TABELA DENSA E OTIMIZADA (ST.DATAFRAME)
+# 3. ÁREA PRINCIPAL: TABELA CENTRAL (SEM JANELA DENTRO DE JANELA)
 # ==============================================================================
 table_data = []
 for it in items:
@@ -444,94 +380,45 @@ if not df.empty:
     df["Vagas"] = pd.to_numeric(df["Vagas"]).astype("Int64")
 
     # Ordenação configurada com valores nulos sempre no final
-    if f_ord_col in df.columns:
-        is_asc = f_ord_dir.startswith("Crescente")
-        df = df.sort_values(by=f_ord_col, ascending=is_asc, na_position="last")
+    ord_col = st.session_state.get("f_ord_col", "Preço/m²")
+    ord_dir = st.session_state.get("f_ord_dir", "Crescente (▲)")
+    if ord_col in df.columns:
+        is_asc = ord_dir.startswith("Crescente")
+        df = df.sort_values(by=ord_col, ascending=is_asc, na_position="last")
 
+# Renderização natural na página central: height='content' evita a "janela dentro de janela"
 st.dataframe(
     df,
     column_config={
-        "Op.": st.column_config.TextColumn(
-            "Op.",
-            width="small",
-            help="Operação: Venda ou Aluguel",
-        ),
-        "Tipo": st.column_config.TextColumn(
-            "Tipo",
-            width="small",
-            help="Tipo do imóvel (Apartamento, Casa, Comercial, Terreno, etc.)",
-        ),
-        "Título": st.column_config.TextColumn(
-            "Título",
-            width="large",
-            help="Descrição do anúncio",
-        ),
-        "Bairro": st.column_config.TextColumn(
-            "Bairro",
-            width="medium",
-        ),
-        "Preço": st.column_config.NumberColumn(
-            "Preço",
-            format="R$ %d",
-            width="small",
-            help="Clique para ordenar crescente ou decrescente",
-        ),
-        "Preço/m²": st.column_config.NumberColumn(
-            "Preço/m²",
-            format="R$ %d",
-            width="small",
-            help="Clique para ordenar crescente ou decrescente",
-        ),
-        "Área": st.column_config.NumberColumn(
-            "Área",
-            format="%d m²",
-            width="small",
-            help="Clique para ordenar crescente ou decrescente",
-        ),
-        "Quartos": st.column_config.NumberColumn(
-            "Quartos",
-            format="%d",
-            width="small",
-        ),
-        "Vagas": st.column_config.NumberColumn(
-            "Vagas",
-            format="%d",
-            width="small",
-        ),
-        "Fonte": st.column_config.TextColumn(
-            "Fonte",
-            width="small",
-        ),
-        "Completude": st.column_config.TextColumn(
-            "Completude",
-            width="small",
-            help="Percentual compacto de dados preenchidos",
-        ),
-        "Link Original": st.column_config.LinkColumn(
-            "Link Original",
-            display_text="Abrir anúncio ↗",
-            width="small",
-            help="Abre o anúncio oficial no site de origem",
-        ),
+        "Op.": st.column_config.TextColumn("Op.", width="small", help="Venda ou Aluguel"),
+        "Tipo": st.column_config.TextColumn("Tipo", width="small", help="Tipo do imóvel"),
+        "Título": st.column_config.TextColumn("Título", width="large", help="Descrição do anúncio"),
+        "Bairro": st.column_config.TextColumn("Bairro", width="medium"),
+        "Preço": st.column_config.NumberColumn("Preço", format="R$ %d", width="small", help="Clique no título para ordenar ▲/▼"),
+        "Preço/m²": st.column_config.NumberColumn("Preço/m²", format="R$ %d", width="small", help="Clique no título para ordenar ▲/▼"),
+        "Área": st.column_config.NumberColumn("Área", format="%d m²", width="small", help="Clique no título para ordenar ▲/▼"),
+        "Quartos": st.column_config.NumberColumn("Quartos", format="%d", width="small"),
+        "Vagas": st.column_config.NumberColumn("Vagas", format="%d", width="small"),
+        "Fonte": st.column_config.TextColumn("Fonte", width="small"),
+        "Completude": st.column_config.TextColumn("Completude", width="small"),
+        "Link Original": st.column_config.LinkColumn("Link Original", display_text="Abrir anúncio ↗", width="small"),
     },
     use_container_width=True,
     hide_index=True,
-    height=740,
+    height="content",
     row_height=30,
     placeholder="—",
 )
 
 # ==============================================================================
-# 4. FOOTER / RODAPÉ FIXO NA PARTE INFERIOR (MÉTRICAS E BOTÕES DE AÇÃO)
+# 4. MENU INFERIOR / RODAPÉ (NÃO FIXO) COM AÇÕES E STATUS
 # ==============================================================================
 precos_validos = [it.price / 100 for it in items if it.price]
 m2_validos = [it.price_per_m2 / 100 for it in items if it.price_per_m2]
 p_med = (sum(precos_validos) / len(precos_validos)) if precos_validos else 0
 m2_med = (sum(m2_validos) / len(m2_validos)) if m2_validos else 0
 
-footer_container = st.bottom if hasattr(st, "bottom") else st.container()
-
-with footer_container:
+with st.container(key="bottom_flow_bar"):
     f_col_info, f_col_clear, f_col_refresh, f_col_collect, f_col_export = st.columns(
         [4.2, 1.1, 1.2, 1.1, 1.4]
     )
@@ -542,7 +429,7 @@ with footer_container:
             f"Exibindo <b>{total_itens}</b> anúncios &nbsp;|&nbsp; "
             f"Preço méd: <b>R$ {p_med:,.0f}</b> &nbsp;|&nbsp; "
             f"m²: <b>R$ {m2_med:,.0f}</b> &nbsp;|&nbsp; "
-            f"Última atualização: <b>{dt_str}</b>"
+            f"Atualização: <b>{dt_str}</b>"
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -550,18 +437,9 @@ with footer_container:
     with f_col_clear:
         if st.button("🧹 Limpar", key="f_btn_clear", use_container_width=True):
             for k in [
-                "sb_bairro",
-                "sb_pmin",
-                "sb_pmax",
-                "sb_op",
-                "sb_tipo",
-                "pill_tipo",
-                "sb_qto",
-                "sb_vg",
-                "sb_ord_col",
-                "sb_ord_dir",
-                "sb_busca",
-                "sb_fonte",
+                "f_bairro", "f_pmin", "f_pmax", "f_op", "f_tipo_modal",
+                "pill_tipo", "f_qto", "f_vg", "f_ord_col", "f_ord_dir",
+                "f_busca", "f_fonte",
             ]:
                 if k in st.session_state:
                     del st.session_state[k]
