@@ -20,7 +20,9 @@ source_map = {s.id: s.name for s in sources}
 with st.sidebar:
     st.header("Filtros de Busca")
     op = st.selectbox("Operação", ["sale", "rent"], format_func=lambda x: "Venda" if x == "sale" else "Aluguel")
-    bairro = st.text_input("Bairro (ex: Pinheiros, Moema, Vila Mariana)", value="")
+    bairro = st.selectbox("Bairro", ["Todos"] + listing_repo.neighborhoods())
+    busca = st.text_input("Busca livre (rua, condomínio, código)", value="")
+    qual = st.slider("Qualidade mínima", 0.0, 1.0, 0.5, 0.05)
 
     col_p1, col_p2 = st.columns(2)
     with col_p1:
@@ -45,6 +47,7 @@ with st.sidebar:
             ("m2_asc", "Menor Preço/m²"),
             ("m2_desc", "Maior Preço/m²"),
             ("recent", "Mais Recentes"),
+            ("opportunity", "Melhor Oportunidade"),
         ],
         format_func=lambda x: x[1],
     )[0]
@@ -55,7 +58,9 @@ price_max_cents = preco_max_k * 1000 * 100 if preco_max_k > 0 else None
 listings, total = listing_repo.search(
     city="São Paulo",
     operation=op,
-    neighborhood=bairro if bairro else None,
+    neighborhood=None if bairro == "Todos" else bairro,
+    text_query=busca or None,
+    min_quality=qual or None,
     price_min=price_min_cents,
     price_max=price_max_cents,
     area_min=area_min if area_min > 0 else None,
@@ -92,6 +97,8 @@ else:
             "Área": f"{it.area_useful_m2 or '-'} m²",
             "Quartos": it.bedrooms if it.bedrooms is not None else "-",
             "Vagas": it.parking_spaces if it.parking_spaces is not None else "-",
+            "Score": it.opportunity_score,
+            "Rua": it.street or "-",
             "Fonte": source_map.get(it.source_id, f"Fonte #{it.source_id}"),
             "Completude": f"{int(it.data_completeness * 100)}%",
             "Link Original": it.canonical_url,

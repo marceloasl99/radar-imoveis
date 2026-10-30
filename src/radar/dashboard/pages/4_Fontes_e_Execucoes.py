@@ -1,87 +1,57 @@
 import pandas as pd
 import streamlit as st
+from sqlalchemy import desc, func, select
 
 from radar.db.engine import get_session
-from radar.db.repositories import CollectionRunRepository, SourceRepository
-from radar.models.source import SourceStatus
-from radar.services.collection_service import CollectionService
+from radar.db.repositories import CollectionRunRepository, ListingRepository, SourceRepository
+from radar.models import CollectionRun, Listing, Source
 
 st.set_page_config(page_title="Fontes e Execuções — Radar Imobiliário", page_icon="⚙️", layout="wide")
-
-st.title("⚙️ Fontes e Execuções de Coleta")
-st.caption("Governança de conformidade, termos de uso e monitoramento de execuções")
+st.title("⚙️ Fontes, Saúde da Coleta e Execuções")
 
 session = get_session()
 source_repo = SourceRepository(session)
 run_repo = CollectionRunRepository(session)
-collection_service = CollectionService(session)
+listing_repo = ListingRepository(session)
 
-st.subheader("1. Fontes Cadastradas")
-sources = source_repo.list_all()
+counts = dict(session.execute(select(Listing.source_id, func.count(Listing.id)).where(Listing.status == "active").group_by(Listing.source_id)).all())
+HEALTH_ICON = {"ok": "🟢", "low": "🟡", "empty": "⚪", "error": "🔴", "unknown": "⚫"}
 
-source_rows = []
-for s in sources:
-    source_rows.append({
-        "ID": s.id,
-        "Nome": s.name,
-        "Domínio": s.domain,
-        "Tipo": s.connector_type,
-        "Status": s.status.value,
-        "Última Coleta": s.last_success_at.strftime("%d/%m/%Y %H:%M") if s.last_success_at else "Nunca",
-        "Notas": s.permission_notes or "-",
-        "Termos": s.terms_url or "-",
+st.subheader("1. Fontes")
+rows = []
+for s in source_repo.list_all():
+    rows.append({
+        "ID": s.id, "Nome": s.name, "Domínio": s.domain, "Conector": s.connector_type, "Status": s.status.value,
+        "Saúde": f"{HEALTH_ICON.get(s.health, '⚫')} {s.health}", "Ativos": counts.get(s.id, 0), "Últ. rendimento": s.last_yield,
+        "Vazias seguidas": s.consecutive_empty_runs,
+        "Última coleta": s.last_success_at.strftime("%d/%m/%Y %H:%M") if s.last_success_at else "Nunca",
+        "Último erro": (s.last_error_message or "")[:80],
     })
+df_s = pd.DataFrame(rows).sort_values(["Ativos", "Últ. rendimento"], ascending=False)
+st.dataframe(df_s, use_container_width=True, hide_index=True)
+st.caption("Saúde: 🟢 ok · 🟡 rendimento caiu >50% · ⚪ roda mas não extrai nada (parser/rota) · 🔴 última execução falhou")
 
-st.dataframe(pd.DataFrame(source_rows), use_container_width=True, hide_index=True)
-
-st.divider()
-
-st.subheader("2. Disparo Manual de Coleta")
-approved_sources = [s for s in sources if s.status == SourceStatus.APPROVED]
-
-if not approved_sources:
-    st.warning("Nenhuma fonte possui status 'approved'. Aprove uma fonte para habilitar a coleta.")
+st.subheader("2. Qualidade dos dados")
+flags = listing_repo.quality_flag_counts()
+total_active = listing_repo.count_total("active")
+if flags:
+    df_f = pd.DataFrame([{"Alerta": k, "Anúncios": v, "% da base": round(100 * v / max(total_active, 1), 1)} for k, v in flags.items()])
+    st.dataframe(df_f, use_container_width=True, hide_index=True)
 else:
-    selected_source = st.selectbox(
-        "Selecione uma fonte autorizada para executar",
-        approved_sources,
-        format_func=lambda x: f"{x.name} ({x.connector_type})",
-    )
+    st.info("Sem alertas de qualidade registrados.")
 
-    dry_run = st.checkbox("Modo Dry-Run (apenas simula a extração sem salvar no banco)", value=False)
-
-    if st.button("🚀 Iniciar Coleta Agora", type="primary"):
-        with st.spinner(f"Executando coleta para {selected_source.name}..."):
-            res = collection_service.execute_collection(
-                selected_source.id,
-                dry_run=dry_run,
-                triggered_by="dashboard_manual",
-            )
-            if res.get("status") == "success":
-                st.success(f"Coleta concluída! Encontrados: {res.get('found')}, Novos: {res.get('created')}, Atualizados: {res.get('updated')}")
-            else:
-                st.error(f"Coleta interrompida: {res.get('error')}")
-
-st.divider()
-
-st.subheader("3. Histórico de Execuções Recentes")
-runs = run_repo.list_recent(limit=30)
-if not runs:
-    st.info("Nenhuma execução realizada ainda.")
+st.subheader("3. Execuções recentes")
+runs = session.execute(select(CollectionRun, Source.name).join(Source, Source.id == CollectionRun.source_id).order_by(desc(CollectionRun.started_at)).limit(60)).all()
+if runs:
+    st.dataframe(pd.DataFrame([{
+        "ID": r.id, "Fonte": name, "Status": r.status.value, "Início": r.started_at.strftime("%d/%m %H:%M"),
+        "Duração (min)": round(((r.finished_at - r.started_at).total_seconds() / 60), 1) if r.finished_at else None,
+        "Páginas": r.pages_visited, "Achados": r.items_found, "Novos": r.items_created, "Atualizados": r.items_updated,
+        "Rejeitados": r.items_rejected, "Inativados": r.items_inactivated, "HTTP err": r.http_errors, "Origem": r.triggered_by,
+        "Resumo": (r.error_message or r.summary or "")[:100],
+    } for r, name in runs]), use_container_width=True, hide_index=True)
 else:
-    run_rows = []
-    for r in runs:
-        run_rows.append({
-            "ID": r.id,
-            "Fonte ID": r.source_id,
-            "Status": r.status.value,
-            "Início": r.started_at.strftime("%d/%m/%Y %H:%M:%S"),
-            "Páginas": r.pages_visited,
-            "Encontrados": r.items_found,
-            "Criados": r.items_created,
-            "Atualizados": r.items_updated,
-            "Erros HTTP": r.http_errors,
-            "Erros Parse": r.parse_errors,
-            "Origem": r.triggered_by,
-        })
-    st.dataframe(pd.DataFrame(run_rows), use_container_width=True, hide_index=True)
+    st.info("Nenhuma execução registrada.")
+
+st.caption("Para disparar coletas use o botão 🚀 na página principal ou `radar collect --all` no servidor. "
+           "Coletas rodam em processo separado e não travam a interface.")

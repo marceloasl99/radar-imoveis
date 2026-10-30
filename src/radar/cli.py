@@ -1,10 +1,13 @@
 import sys
+from datetime import timedelta
 
 import click
 
 from .db.engine import get_session, init_db
 from .db.repositories import CollectionRunRepository, ListingRepository, SourceRepository
 from .logging_config import setup_logging
+from .models import utcnow
+from .models.base import as_utc
 from .models.source import SourceStatus
 from .services.collection_service import CollectionService
 from .settings import settings
@@ -16,6 +19,7 @@ def main():
     setup_logging()
 
 
+# ----------------------------------------------------------------------------- db
 @main.group()
 def db():
     """Gerenciamento de banco de dados"""
@@ -23,11 +27,21 @@ def db():
 
 @db.command("init")
 def db_init():
-    """Inicializa as tabelas do banco SQLite com modo WAL"""
+    """Cria as tabelas em um banco novo (desenvolvimento/testes)."""
     init_db()
-    click.echo(f"✓ Banco SQLite inicializado com sucesso em: {settings.db_path}")
+    click.echo(f"✓ Banco SQLite inicializado em: {settings.db_path}")
 
 
+@db.command("upgrade")
+def db_upgrade():
+    """Aplica as migrações Alembic pendentes (uso em produção)."""
+    from .db.migrations import upgrade
+
+    rev = upgrade()
+    click.echo(f"✓ Migrações aplicadas (revisão: {rev}) em {settings.db_path}")
+
+
+# ------------------------------------------------------------------------ sources
 @main.group()
 def sources():
     """Gerenciamento de fontes e políticas de conformidade"""
@@ -35,47 +49,37 @@ def sources():
 
 @sources.command("list")
 def sources_list():
-    """Lista todas as fontes cadastradas e seus estados de conformidade"""
+    """Lista fontes, estado de conformidade e saúde da coleta"""
     session = get_session()
-    repo = SourceRepository(session)
-    items = repo.list_all()
+    items = SourceRepository(session).list_all()
     if not items:
         click.echo("Nenhuma fonte cadastrada.")
         return
-
-    click.echo(f"{'ID':<4} {'Nome':<25} {'Domínio':<25} {'Tipo':<12} {'Status':<18}")
-    click.echo("-" * 88)
+    click.echo(f"{'ID':<4} {'Nome':<30} {'Domínio':<28} {'Status':<18} {'Saúde':<8} {'Últ.rend.':<9}")
+    click.echo("-" * 100)
     for s in items:
-        status_color = "green" if s.status == SourceStatus.APPROVED else "yellow"
+        color = "green" if s.status == SourceStatus.APPROVED else "yellow"
         if s.status in (SourceStatus.BLOCKED_BY_POLICY, SourceStatus.BROKEN):
-            status_color = "red"
-        status_text = click.style(s.status.value, fg=status_color)
-        click.echo(f"{s.id:<4} {s.name:<25} {s.domain:<25} {s.connector_type:<12} {status_text:<18}")
+            color = "red"
+        st = click.style(f"{s.status.value:<18}", fg=color)
+        click.echo(f"{s.id:<4} {s.name[:29]:<30} {s.domain[:27]:<28} {st} {s.health:<8} {s.last_yield:<9}")
 
 
 @sources.command("add")
 @click.option("--name", required=True, help="Nome da fonte")
 @click.option("--domain", required=True, help="Domínio base")
-@click.option("--type", "connector_type", default="fixture", help="Tipo: fixture, http_html")
+@click.option("--type", "connector_type", default="http_html", help="Tipo: http_html, lopes, chavesnamao, browser, fixture")
 @click.option("--terms-url", default=None, help="URL dos termos de uso")
 @click.option("--notes", default=None, help="Notas de permissão")
 def sources_add(name, domain, connector_type, terms_url, notes):
     """Cadastra uma nova fonte com status inicial 'pending_review'"""
     session = get_session()
     repo = SourceRepository(session)
-    existing = repo.get_by_name(name)
-    if existing:
+    if repo.get_by_name(name):
         click.echo(f"Erro: Fonte '{name}' já existe.")
         sys.exit(1)
-
-    source = repo.create(
-        name=name,
-        domain=domain,
-        connector_type=connector_type,
-        status=SourceStatus.PENDING_REVIEW,
-        terms_url=terms_url,
-        permission_notes=notes,
-    )
+    source = repo.create(name=name, domain=domain, connector_type=connector_type,
+                         status=SourceStatus.PENDING_REVIEW, terms_url=terms_url, permission_notes=notes)
     click.echo(f"✓ Fonte '{source.name}' cadastrada com status 'pending_review' (ID: {source.id})")
 
 
@@ -85,52 +89,134 @@ def sources_add(name, domain, connector_type, terms_url, notes):
 def sources_approve(source_id, notes):
     """Aprova explicitamente uma fonte após revisão técnica e legal"""
     session = get_session()
-    repo = SourceRepository(session)
-    source = repo.update_status(source_id, SourceStatus.APPROVED, notes)
+    source = SourceRepository(session).update_status(source_id, SourceStatus.APPROVED, notes)
     if not source:
         click.echo(f"Erro: Fonte {source_id} não encontrada.")
         sys.exit(1)
-    click.echo(f"✓ Fonte '{source.name}' aprovada para coleta. Notas: {notes}")
+    source.policy_reviewed_at = utcnow()
+    session.commit()
+    click.echo(f"✓ Fonte '{source.name}' aprovada para coleta.")
 
 
+@sources.command("pause")
+@click.option("--id", "source_id", type=int, required=True)
+@click.option("--notes", default=None)
+def sources_pause(source_id, notes):
+    """Pausa uma fonte (não será coletada até nova aprovação)"""
+    session = get_session()
+    source = SourceRepository(session).update_status(source_id, SourceStatus.PAUSED, notes)
+    click.echo(f"✓ Fonte '{source.name}' pausada." if source else "Fonte não encontrada.")
+
+
+# -------------------------------------------------------------------------- collect
 @main.command("collect")
-@click.option("--source", "source_id", type=int, default=None, help="ID da fonte")
+@click.option("--source", "source_id", type=int, default=None, help="ID da fonte específica")
+@click.option("--all", "collect_all", is_flag=True, help="Varre todas as fontes aprovadas (mais produtivas primeiro)")
+@click.option("--browser", is_flag=True, help="Usa o navegador oculto Chromium")
+@click.option("--limit", type=int, default=100, help="Máximo de fontes ao usar --all")
+@click.option("--max-pages", type=int, default=None, help="Páginas por consulta (sobrepõe a configuração)")
+@click.option("--skip-recent-hours", type=float, default=0, help="Pula fontes coletadas com sucesso há menos de N horas")
+@click.option("--skip-empty", type=int, default=0, help="Pula fontes com N ou mais execuções vazias consecutivas")
+@click.option("--no-post", is_flag=True, help="Não executa pontuação/limpeza ao final")
 @click.option("--dry-run", is_flag=True, help="Executa sem persistir resultados no banco")
-def collect_command(source_id, dry_run):
-    """Executa a coleta de dados de uma fonte aprovada"""
+def collect_command(source_id, collect_all, browser, limit, max_pages, skip_recent_hours, skip_empty, no_post, dry_run):
+    """Executa a coleta de uma fonte ou de todas as aprovadas"""
     session = get_session()
     service = CollectionService(session)
     source_repo = SourceRepository(session)
 
-    if source_id is None:
-        # Pega a primeira fonte aprovada
-        approved = [s for s in source_repo.list_all() if s.status == SourceStatus.APPROVED]
-        if not approved:
-            click.echo("Nenhuma fonte com status 'approved' disponível para coleta.")
+    if source_id is not None:
+        s = source_repo.get_by_id(source_id)
+        if not s:
+            click.echo(f"Erro: Fonte {source_id} não encontrada.")
             sys.exit(1)
-        source_id = approved[0].id
+        targets = [s]
+    else:
+        targets = source_repo.list_approved_by_priority()
+        if not collect_all:
+            targets = targets[:1]
+        if skip_recent_hours:
+            cutoff = utcnow() - timedelta(hours=skip_recent_hours)
+            targets = [t for t in targets if not t.last_success_at or as_utc(t.last_success_at) < cutoff]
+        if skip_empty:
+            targets = [t for t in targets if (t.consecutive_empty_runs or 0) < skip_empty]
+        targets = targets[:limit]
+        if not targets:
+            click.echo("Nenhuma fonte aprovada elegível.")
+            sys.exit(0)
 
-    source = source_repo.get_by_id(source_id)
-    click.echo(f"Iniciando coleta para fonte '{source.name}' (dry-run={dry_run})...")
-    result = service.execute_collection(source_id, dry_run=dry_run, triggered_by="cli")
-    click.echo(f"Resultado: {result}")
+    click.echo(f"Iniciando coleta em {len(targets)} fonte(s) | Browser: {browser} | Dry-run: {dry_run}")
+    click.echo("=" * 70)
+    totals = {"created": 0, "updated": 0, "found": 0, "inactivated": 0, "duplicates": 0}
+    for idx, s in enumerate(targets, 1):
+        click.echo(f"[{idx}/{len(targets)}] {s.name} ({s.domain})")
+        try:
+            res = service.execute_collection(s.id, dry_run=dry_run, triggered_by="cli", use_browser=browser,
+                                             max_pages=max_pages, log_callback=lambda m: click.echo(f"   ↳ {m}"))
+            for k in totals:
+                totals[k] += res.get(k, 0) or 0
+            if res.get("status") in ("success", "partial"):
+                click.echo(f"   ✓ {res['created']} novos, {res['updated']} atualizados, {res['found']} analisados [{res['status']}]")
+            else:
+                click.echo(f"   ✗ {res.get('status')}: {res.get('error')}")
+        except Exception as err:
+            click.echo(f"   ✗ Erro: {err}")
+    click.echo("=" * 70)
+    click.echo(f"Varredura finalizada: {totals['created']} novos, {totals['updated']} atualizados, "
+               f"{totals['inactivated']} inativados, {totals['duplicates']} duplicatas entre fontes.")
+    if not dry_run and not no_post:
+        from .services.maintenance_service import run_post_collection
+
+        run_post_collection(session, log=lambda m: click.echo(m))
+
+
+@main.command("enrich")
+@click.option("--limit", type=int, default=None, help="Páginas de detalhe a visitar")
+@click.option("--source", "source_id", type=int, default=None)
+def enrich_command(limit, source_id):
+    """Visita páginas de detalhe para completar campos ausentes (JSON-LD/meta)"""
+    from .services.enrichment_service import enrich_listings
+
+    session = get_session()
+    stats = enrich_listings(session, limit=limit, source_id=source_id, log=lambda m: click.echo(m))
+    click.echo(f"✓ Enriquecimento: {stats['visited']} visitados, {stats['improved']} melhorados, {stats['errors']} erros")
+
+
+@main.command("maintain")
+@click.option("--renormalize", is_flag=True, help="Reaplica normalização de bairro/tipo/título/qualidade a todos os anúncios")
+@click.option("--dedup", is_flag=True, help="Procura duplicatas entre fontes em toda a base")
+@click.option("--score", is_flag=True, help="Recalcula o score de oportunidade")
+@click.option("--all", "do_all", is_flag=True, help="Executa todas as rotinas")
+def maintain_command(renormalize, dedup, score, do_all):
+    """Rotinas de manutenção da base (normalização, duplicatas, pontuação)"""
+    from .services.maintenance_service import dedup_all, renormalize_all, run_post_collection
+
+    session = get_session()
+    if renormalize or do_all:
+        n = renormalize_all(session, log=lambda m: click.echo(m))
+        click.echo(f"✓ {n} anúncios renormalizados")
+    if dedup or do_all:
+        n = dedup_all(session, log=lambda m: click.echo(m))
+        click.echo(f"✓ {n} novos pares de duplicatas")
+    if score or do_all or not (renormalize or dedup):
+        res = run_post_collection(session, log=lambda m: click.echo(m))
+        click.echo(f"✓ Pontuação concluída: {res}")
 
 
 @main.command("runs")
-def runs_list():
+@click.option("--limit", type=int, default=20)
+def runs_list(limit):
     """Lista as execuções de coleta recentes"""
     session = get_session()
-    repo = CollectionRunRepository(session)
-    runs = repo.list_recent(limit=20)
+    runs = CollectionRunRepository(session).list_recent(limit=limit)
     if not runs:
         click.echo("Nenhuma execução registrada.")
         return
-
-    click.echo(f"{'ID':<4} {'Fonte ID':<10} {'Status':<10} {'Início':<20} {'Criados':<8} {'Atualizados':<12}")
-    click.echo("-" * 70)
+    click.echo(f"{'ID':<5} {'Fonte':<6} {'Status':<9} {'Início':<20} {'Achados':<8} {'Novos':<7} {'Atual.':<7} {'Inat.':<6}")
+    click.echo("-" * 80)
     for r in runs:
-        start_str = r.started_at.strftime("%Y-%m-%d %H:%M:%S")
-        click.echo(f"{r.id:<4} {r.source_id:<10} {r.status.value:<10} {start_str:<20} {r.items_created:<8} {r.items_updated:<12}")
+        click.echo(f"{r.id:<5} {r.source_id:<6} {r.status.value:<9} {r.started_at.strftime('%Y-%m-%d %H:%M:%S'):<20} "
+                   f"{r.items_found:<8} {r.items_created:<7} {r.items_updated:<7} {r.items_inactivated:<6}")
 
 
 @main.command("healthcheck")
@@ -139,12 +225,15 @@ def healthcheck():
     try:
         session = get_session()
         listing_repo = ListingRepository(session)
-        source_repo = SourceRepository(session)
-        sources_count = len(source_repo.list_all())
-        listings_count = listing_repo.count_total()
+        sources_count = len(SourceRepository(session).list_all())
+        active = listing_repo.count_total("active")
+        total = listing_repo.count_total(None)
         click.echo("✓ Banco de dados SQLite operacional")
-        click.echo(f"✓ Total de fontes cadastradas: {sources_count}")
-        click.echo(f"✓ Total de anúncios armazenados: {listings_count}")
+        click.echo(f"✓ Fontes cadastradas: {sources_count}")
+        click.echo(f"✓ Anúncios ativos: {active} (total incluindo inativos: {total})")
+        flags = listing_repo.quality_flag_counts()
+        if flags:
+            click.echo("✓ Alertas de qualidade: " + ", ".join(f"{k}={v}" for k, v in list(flags.items())[:6]))
         click.echo(f"✓ Caminho do banco: {settings.db_path}")
         click.echo("Status do sistema: OK")
     except Exception as e:

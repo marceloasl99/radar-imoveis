@@ -8,14 +8,15 @@ from radar.models import Listing, ListingSnapshot
 st.set_page_config(page_title="Histórico de Preços — Radar Imobiliário", page_icon="📈", layout="wide")
 
 st.title("📈 Histórico de Preços e Variações")
-st.caption("Acompanhe como os preços de cada anúncio evoluem ao longo das coletas")
+st.caption("Somente eventos de alteração de preço (quedas e aumentos) registrados entre coletas")
 
 session = get_session()
 stmt = (
     select(ListingSnapshot, Listing)
     .join(Listing, ListingSnapshot.listing_id == Listing.id)
+    .where(ListingSnapshot.change_summary.like("Preço alterado%"))
     .order_by(desc(ListingSnapshot.observed_at))
-    .limit(100)
+    .limit(300)
 )
 results = session.execute(stmt).all()
 

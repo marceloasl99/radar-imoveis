@@ -1,5 +1,6 @@
 import hashlib
 import re
+from datetime import datetime
 from decimal import Decimal
 
 
@@ -113,13 +114,151 @@ def compute_price_per_m2(price_cents: int | None, area_m2: float | None) -> int 
     return int(price_cents / area_m2)
 
 
+def extract_publication_date(soup_or_text) -> datetime | None:
+    """
+    Extrai data de publicação/adicionado do anúncio a partir do HTML ou schema.org.
+    Procura campos como datePosted, datePublished, dateCreated, createdat, ou texto 'publicado em'.
+    """
+    if not soup_or_text:
+        return None
+    raw = str(soup_or_text)
+
+    # 1. Busca por padrões de schema.org / JSON
+    m = re.search(r'"(?:datePosted|datePublished|uploadDate|dateCreated|createdat)"\s*:\s*"([^"]+)"', raw, re.IGNORECASE)
+    if m:
+        raw_date = m.group(1)[:19]  # até segundos
+        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(raw_date, fmt)
+            except ValueError:
+                pass
+
+    # 2. Busca por texto visível (ex: 'publicado em 15/03/2026', 'cadastrado em: 10/02/2026')
+    m_txt = re.search(r'(?:publicado|cadastrado|adicionado)\s*(?:em|:)?\s*(\d{2}/\d{2}/\d{4})', raw, re.IGNORECASE)
+    if m_txt:
+        try:
+            return datetime.strptime(m_txt.group(1), "%d/%m/%Y")
+        except ValueError:
+            pass
+
+    return None
+
+
 def compute_completeness(item: dict) -> float:
-    """Calcula completude de dados de 0.0 a 1.0."""
-    fields = ["price", "area_useful_m2", "bedrooms", "neighborhood", "city", "canonical_url"]
+    """Calcula completude de dados de 0.0 a 1.0 considerando apenas valores reais (não defaults)."""
+    fields = ["area_useful_m2", "bedrooms", "bathrooms", "parking_spaces", "street", "canonical_url"]
     filled = sum(1 for f in fields if item.get(f) is not None)
-    return round(filled / len(fields), 2)
+    price = item.get("price") if item.get("operation", "sale") == "sale" else item.get("rent_price")
+    if price is None and item.get("operation") is None:
+        price = item.get("price")
+    if price is not None:
+        filled += 1
+    bairro = item.get("neighborhood")
+    if bairro and bairro not in ("Desconhecido", "São Paulo"):
+        filled += 1
+    return round(filled / (len(fields) + 2), 2)
 
 
 def compute_content_hash(canonical_url: str, title: str, price: int | None) -> str:
     content = f"{canonical_url}|{title}|{price or 0}"
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Tipo de imóvel, título padronizado e identificadores
+# ---------------------------------------------------------------------------
+
+_TYPE_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("cobertura", ("cobertura", "penthouse", "duplex cobertura")),
+    ("kitnet", ("kitnet", "kitchenette", "quitinete", "kit ")),
+    ("studio", ("studio", "stúdio", "estúdio")),
+    ("flat", ("flat", "apart-hotel", "apart hotel")),
+    ("galpao", ("galpão", "galpao", "armazém", "armazem", "industrial")),
+    ("loja", ("loja", "ponto comercial")),
+    ("sala", ("sala comercial", "conjunto comercial", "salas", "sala ", "laje corporativa", "lajes corporativas", "andar corporativo")),
+    ("predio", ("prédio", "predio", "edifício inteiro", "edificio inteiro")),
+    ("terreno", ("terreno", "lote", "área ", "area ", "gleba")),
+    ("chacara", ("chácara", "chacara", "sítio", "sitio", "fazenda")),
+    ("sobrado", ("sobrado",)),
+    ("casa", ("casa", "residência", "residencia", "condomínio fechado casa")),
+    ("comercial", ("comercial", "escritório", "escritorio", "consultório", "consultorio", "clínica")),
+    ("apartamento", ("apartamento", "apto", "ap ", "apartamentos")),
+]
+
+_TYPE_LABELS = {
+    "apartamento": "Apartamento", "casa": "Casa", "sobrado": "Sobrado", "cobertura": "Cobertura",
+    "comercial": "Imóvel comercial", "terreno": "Terreno", "studio": "Studio", "kitnet": "Kitnet",
+    "flat": "Flat", "galpao": "Galpão", "sala": "Sala comercial", "loja": "Loja", "predio": "Prédio",
+    "chacara": "Chácara", "sitio": "Sítio", "outro": "Imóvel",
+}
+
+
+def infer_property_type(*texts: str | None, default: str = "apartamento") -> str:
+    """Infere o tipo a partir de título, URL e rótulo da fonte (ordem de prioridade por especificidade)."""
+    blob = " ".join(t for t in texts if t).lower()
+    blob = blob.replace("-", " ").replace("_", " ")
+    if not blob.strip():
+        return default
+    for ptype, keys in _TYPE_RULES:
+        if any(k in blob for k in keys):
+            return ptype
+    return default
+
+
+def is_weak_title(title: str | None) -> bool:
+    if not title:
+        return True
+    t = title.strip()
+    if len(t) < 8:
+        return True
+    low = t.lower()
+    if low.startswith(("cód", "cod", "ref", "r$", "total r$", "imóvel em", "imóvel à venda em", "imovel em")):
+        return True
+    return bool(re.fullmatch(r"[\w\-]+", t))  # códigos como AP2054-SABEL
+
+
+def build_standard_title(item: dict) -> str:
+    """Título padronizado: 'Apartamento 2 quartos, 65 m², Pinheiros'."""
+    label = _TYPE_LABELS.get(item.get("property_type") or "", "Imóvel")
+    parts = [label]
+    bed = item.get("bedrooms")
+    if bed:
+        parts[0] = f"{label} {bed} quarto{'s' if bed != 1 else ''}"
+    area = item.get("area_useful_m2")
+    if area:
+        parts.append(f"{round(area)} m²")
+    bairro = item.get("neighborhood")
+    if bairro and bairro not in ("Desconhecido", "São Paulo"):
+        parts.append(bairro)
+    elif item.get("street"):
+        parts.append(item["street"])
+    op = "para alugar" if item.get("operation") == "rent" else "à venda"
+    return f"{', '.join(parts)} {op}"
+
+
+def parse_bedrooms_text(text) -> int | None:
+    """'1 a 2' -> 1 (mínimo); '3' -> 3; '2 quartos' -> 2; '$undefined' -> None."""
+    if text is None:
+        return None
+    if isinstance(text, (int, float)):
+        return int(text) if text >= 0 else None
+    return parse_integer(str(text))
+
+
+def canonicalize_url(url: str) -> str:
+    """Remove query string de rastreamento e barra final para comparação estável."""
+    if not url:
+        return url
+    base = url.split("#")[0]
+    if "?" in base:
+        path, q = base.split("?", 1)
+        keep = [kv for kv in q.split("&") if kv and not kv.lower().startswith(("utm_", "gclid", "fbclid", "ref=", "origem="))]
+        base = path + ("?" + "&".join(keep) if keep else "")
+    return base.rstrip("/") if base.count("/") > 3 else base
+
+
+def clean_external_id(value) -> str | None:
+    if value is None:
+        return None
+    v = str(value).strip()
+    return v or None

@@ -1,170 +1,182 @@
+"""Coletor Chaves na Mão — lê os blocos `listingPreview` embutidos no HTML (dados estruturados
+do framework da página). Paginação por `?pagina=N`, 15 anúncios por página."""
+
+import json
 import logging
 import re
-import time
+from collections.abc import Callable
+from typing import ClassVar
 
-import httpx
-from bs4 import BeautifulSoup
-
-from ..domain.normalization import (
-    compute_completeness,
-    compute_content_hash,
-    compute_price_per_m2,
-    parse_brl_price,
-)
+from ..domain.normalization import parse_bedrooms_text
 from ..domain.policies import BlockedError
+from ..settings import settings
 from .base import BaseCollector, CollectionResult
+from .common import build_item, is_acceptable
+from .http_html import make_client, polite_get
 
 logger = logging.getLogger(__name__)
 
+_MARK = '\\"listingPreview\\":'
+
+
+def _balanced(s: str, start: int) -> str | None:
+    depth = 0
+    for i in range(start, len(s)):
+        c = s[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return s[start : i + 1]
+    return None
+
+
+def parse_listing_previews(html: str) -> tuple[list[dict], int]:
+    """Extrai (lista de previews, total_de_paginas) do HTML da listagem."""
+    previews: list[dict] = []
+    for m in re.finditer(re.escape(_MARK), html):
+        raw = _balanced(html, m.end())
+        if not raw:
+            continue
+        txt = raw.replace('\\"', '"').replace("\\\\", "\\")
+        try:
+            previews.append(json.loads(txt))
+        except Exception:
+            continue
+    m_tp = re.search(r'\\"totalPages\\":(\d+)', html)
+    total_pages = int(m_tp.group(1)) if m_tp else 0
+    return previews, total_pages
+
+
+def _num(v) -> float | None:
+    if v is None or v == "$undefined":
+        return None
+    try:
+        return float(str(v).replace(",", "."))
+    except Exception:
+        return None
+
+
+def preview_to_item(p: dict, source_id: int, base_url: str) -> dict | None:
+    url_path = p.get("url")
+    pid = p.get("id")
+    if not url_path or pid is None:
+        return None
+    op = "rent" if p.get("transaction") == "rent" else "sale"
+    price_val = _num(p.get("price"))
+    price = round(price_val * 100) if price_val else None
+    area = _num(p.get("area"))
+    street = p.get("street") or None
+    number = p.get("addressNumber")
+    address = f"{street}, {number}" if street and number and number != "$undefined" else street
+    return build_item(
+        source_id=source_id,
+        canonical_url=f"{base_url}{url_path}",
+        operation=op,
+        title=p.get("title") or "",
+        external_id=str(pid),
+        price=price,
+        area_useful_m2=area,
+        bedrooms=parse_bedrooms_text(p.get("bedrooms")),
+        bathrooms=parse_bedrooms_text(p.get("bathrooms")),
+        parking_spaces=parse_bedrooms_text(p.get("garages")),
+        neighborhood_text=p.get("location"),
+        street=street,
+        address_public=address,
+        latitude=_num(p.get("lat")),
+        longitude=_num(p.get("lon")),
+        type_hint=p.get("realtyType"),
+    )
+
 
 class ChavesNaMaoCollector(BaseCollector):
-    """
-    Coletor para Chaves na Mão (São Paulo, SP).
-    Extrai anúncios reais de imobiliárias e corretores da capital paulista.
-    """
-
     BASE_URL = "https://www.chavesnamao.com.br"
 
-    def collect(self, profile=None, dry_run: bool = False, max_pages: int = 2) -> CollectionResult:
+    ROUTES: ClassVar[list[str]] = [
+        "/apartamentos-a-venda/sp-sao-paulo/",
+        "/casas-a-venda/sp-sao-paulo/",
+        "/imoveis-a-venda/sp-sao-paulo/",
+        "/apartamentos-para-alugar/sp-sao-paulo/",
+        "/casas-para-alugar/sp-sao-paulo/",
+        "/imoveis-para-alugar/sp-sao-paulo/",
+    ]
+
+    def collect(
+        self,
+        profile=None,
+        dry_run: bool = False,
+        max_pages: int | None = None,
+        log_callback: Callable[[str], None] | None = None,
+        on_batch: Callable[[list[dict]], None] | None = None,
+    ) -> CollectionResult:
         self.check_permissions()
         result = CollectionResult()
+        max_pages = max_pages or self.source.max_pages or settings.max_pages_per_query
+        max_items = settings.max_items_per_source
 
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
-        }
+        def _log(msg: str):
+            logger.info("[ChavesNaMao] %s", msg)
+            if log_callback:
+                log_callback(msg)
 
-        urls = [
-            ("sale", f"{self.BASE_URL}/imoveis-a-venda/sp-sao-paulo/"),
-            ("rent", f"{self.BASE_URL}/imoveis-para-alugar/sp-sao-paulo/"),
-        ]
+        seen: set[str] = set()
+        batch: list[dict] = []
 
-        seen_urls = set()
+        def _flush():
+            if on_batch and batch:
+                on_batch(list(batch))
+                batch.clear()
 
-        for op, base_url in urls:
-            time.sleep(self.source.default_delay_seconds)
-            result.pages_visited += 1
-
-            try:
-                with httpx.Client(timeout=20.0, follow_redirects=True, headers=headers) as client:
-                    resp = client.get(base_url)
-                    if resp.status_code in (403, 429):
-                        raise BlockedError(f"Acesso bloqueado HTTP {resp.status_code} no Chaves na Mão")
-                    resp.raise_for_status()
-                    html = resp.text
-            except Exception as e:
-                logger.warning("Falha ao consultar %s no Chaves na Mão: %s", base_url, e)
-                result.http_errors += 1
-                continue
-
-            soup = BeautifulSoup(html, "html.parser")
-            cards = [a for a in soup.find_all("a", href=True) if "/imovel/" in a["href"]]
-
-            for card in cards:
-                result.items_found += 1
-                try:
-                    href = card.get("href")
-                    if not href or href in seen_urls:
-                        continue
-                    seen_urls.add(href)
-
-                    canonical_url = f"{self.BASE_URL}{href}" if href.startswith("/") else href
-                    tokens = [s.strip() for s in card.stripped_strings if s.strip()]
-                    if not tokens:
-                        continue
-
-                    # Extrai ID da URL: /id-12345/
-                    m_id = re.search(r"id-(\d+)", href)
-                    ext_id = m_id.group(1) if m_id else None
-
-                    title = tokens[0]
-                    price = None
-                    area = None
-                    quartos = None
-                    vagas = None
-                    bairro = "São Paulo"
-                    address = "São Paulo, SP"
-
-                    # 1. Extração no título primeiro
-                    m_p_title = re.search(r"R\$\s*([\d\.]+(?:,\d{2})?)", title)
-                    if m_p_title:
-                        price = parse_brl_price(m_p_title.group(0))
-
-                    m_q_title = re.search(r"(\d+)\s*(?:dormitório|quarto|suíte)", title, re.IGNORECASE)
-                    if m_q_title:
-                        quartos = int(m_q_title.group(1))
-
-                    m_a_title = re.search(r"(\d+)\s*m²", title, re.IGNORECASE)
-                    if m_a_title:
-                        area = float(m_a_title.group(1))
-
-                    # 2. Varredura nos tokens adicionais
-                    for tok in tokens:
-                        if "R$" in tok and price is None:
-                            price = parse_brl_price(tok)
-                        elif "m²" in tok and area is None:
-                            m_a = re.search(r"(\d+)\s*m²", tok)
-                            if m_a:
-                                area = float(m_a.group(1))
-                        elif "São Paulo/SP" in tok:
-                            address = tok
-                            bairro_candidate = tok.replace(", São Paulo/SP", "").replace("São Paulo/SP", "").strip()
-                            if bairro_candidate:
-                                bairro = bairro_candidate
-
-                    # Fallback de área caso 'm²' esteja separado do número
-                    if area is None:
-                        for i, tok in enumerate(tokens):
-                            if tok == "m²" and i > 0 and tokens[i - 1].isdigit():
-                                area = float(tokens[i - 1])
-
-                    prop_type = "apartamento"
-                    if "casa" in title.lower() or "sobrado" in title.lower():
-                        prop_type = "casa"
-                    elif "cobertura" in title.lower():
-                        prop_type = "cobertura"
-                    elif "comercial" in title.lower() or "sala" in title.lower():
-                        prop_type = "comercial"
-
-                    price_per_m2 = compute_price_per_m2(price, area)
-
-                    item = {
-                        "source_id": self.source.id,
-                        "external_id": ext_id or f"cnm-{len(seen_urls)}",
-                        "canonical_url": canonical_url,
-                        "title": title,
-                        "operation": op,
-                        "property_type": prop_type,
-                        "price": price if op == "sale" else None,
-                        "rent_price": price if op == "rent" else None,
-                        "condo_fee": None,
-                        "property_tax": None,
-                        "price_per_m2": price_per_m2,
-                        "area_useful_m2": area,
-                        "area_total_m2": area,
-                        "bedrooms": quartos,
-                        "bathrooms": 2,
-                        "parking_spaces": vagas,
-                        "state": "SP",
-                        "city": "São Paulo",
-                        "neighborhood": bairro,
-                        "address_public": address,
-                        "status": "active",
-                        "content_hash": compute_content_hash(canonical_url, title, price),
-                    }
-                    item["data_completeness"] = compute_completeness(item)
-
-                    if price or area:
-                        result.items_valid.append(item)
-                    else:
-                        result.items_rejected.append({"url": canonical_url, "reason": "Preço e área nulos"})
-
-                except Exception as e:
-                    logger.error("Erro ao processar card Chaves na Mão: %s", e)
-                    result.parse_errors += 1
-
-        result.summary = (
-            f"Coleta Chaves na Mão SP concluída: {len(result.items_valid)} anúncios válidos extraídos."
-        )
+        with make_client() as client:
+            for route in self.ROUTES:
+                page, total_pages, empty_streak = 1, 1, 0
+                while page <= total_pages and page <= max_pages:
+                    url = f"{self.BASE_URL}{route}" + (f"?pagina={page}" if page > 1 else "")
+                    result.pages_visited += 1
+                    try:
+                        resp = polite_get(client, url, self.source.default_delay_seconds)
+                    except BlockedError:
+                        raise
+                    except Exception as e:
+                        logger.warning("Falha em %s: %s", url, e)
+                        result.http_errors += 1
+                        break
+                    if resp.status_code != 200:
+                        result.http_errors += 1
+                        break
+                    previews, tp = parse_listing_previews(resp.text)
+                    if page == 1:
+                        total_pages = tp or 1
+                        _log(f"{route}: {total_pages} páginas disponíveis (limite {max_pages})")
+                    new_here = 0
+                    for p in previews:
+                        result.items_found += 1
+                        try:
+                            item = preview_to_item(p, self.source.id, self.BASE_URL)
+                        except Exception as e:
+                            result.parse_errors += 1
+                            logger.debug("Erro no preview: %s", e)
+                            continue
+                        if not item or item["external_id"] in seen:
+                            continue
+                        seen.add(item["external_id"])
+                        if is_acceptable(item):
+                            result.items_valid.append(item)
+                            batch.append(item)
+                            new_here += 1
+                        else:
+                            result.items_rejected.append({"url": item["canonical_url"], "reason": "sem preço e sem área"})
+                    if len(batch) >= settings.commit_batch_size:
+                        _flush()
+                    empty_streak = empty_streak + 1 if new_here == 0 else 0
+                    if not previews or empty_streak >= 3 or len(result.items_valid) >= max_items:
+                        break
+                    page += 1
+                if len(result.items_valid) >= max_items:
+                    _log(f"Teto de {max_items} itens atingido nesta execução.")
+                    break
+        _flush()
+        result.summary = f"Chaves na Mão: {len(result.items_valid)} anúncios válidos em {result.pages_visited} páginas."
+        _log(result.summary)
         return result

@@ -1,21 +1,8 @@
 import re
-import sys
-from urllib.parse import urlparse
+
 from radar.db.engine import get_session
-from radar.db.repositories import SourceRepository, ListingRepository, CollectionRunRepository
-from radar.models.source import Source, SourceStatus
-from radar.models.collection_run import RunStatus
-from radar.domain.policies import can_collect
-from radar.domain.normalization import (
-    parse_brl_price,
-    parse_area_m2,
-    parse_integer,
-    compute_price_per_m2,
-    compute_completeness,
-    compute_content_hash,
-)
-import httpx
-from bs4 import BeautifulSoup
+from radar.db.repositories import SourceRepository
+from radar.models.source import SourceStatus
 
 RAW_TEXT = """
 1. Lopes – lopes.com.br

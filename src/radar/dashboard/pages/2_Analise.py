@@ -1,77 +1,47 @@
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+from sqlalchemy import func, select
 
 from radar.db.engine import get_session
-from radar.db.repositories import ListingRepository
+from radar.models import Listing
 
 st.set_page_config(page_title="Análise de Mercado — Radar Imobiliário", page_icon="📊", layout="wide")
-
 st.title("📊 Análise de Mercado Imobiliário")
-st.caption("Estatísticas visuais de preços e valor por metro quadrado em São Paulo, SP")
+st.caption("Agregações calculadas no banco (todos os anúncios ativos com dado de qualidade ≥ 0,5)")
 
 session = get_session()
-repo = ListingRepository(session)
-items, total = repo.search(city="São Paulo", limit=500)
+op = st.radio("Operação", ["sale", "rent"], format_func=lambda x: "Venda" if x == "sale" else "Aluguel", horizontal=True)
+tipo = st.selectbox("Tipo", ["apartamento", "casa", "cobertura", "comercial", "studio", "terreno"])
 
-if not items:
-    st.warning("Ainda não há dados suficientes para gerar análises estatísticas.")
+base = select(Listing).where(Listing.status == "active", Listing.operation == op, Listing.property_type == tipo,
+                             Listing.quality_score >= 0.5, Listing.price_per_m2.isnot(None), Listing.neighborhood != "Desconhecido")
+agg = session.execute(
+    select(Listing.neighborhood, func.count(Listing.id), func.avg(Listing.price_per_m2), func.min(Listing.price_per_m2), func.max(Listing.price_per_m2))
+    .where(*base.whereclause.clauses)
+    .group_by(Listing.neighborhood).having(func.count(Listing.id) >= 5)
+).all()
+
+if not agg:
+    st.info("Ainda não há amostra suficiente para este recorte.")
 else:
-    records = []
-    for it in items:
-        if it.price and it.area_useful_m2:
-            records.append({
-                "id": it.id,
-                "titulo": it.title,
-                "bairro": it.neighborhood,
-                "preco": it.price / 100,
-                "area_m2": it.area_useful_m2,
-                "preco_m2": (it.price_per_m2 or 0) / 100,
-                "quartos": str(it.bedrooms) if it.bedrooms is not None else "N/I",
-            })
+    df = pd.DataFrame(agg, columns=["bairro", "anuncios", "ppm2_medio", "ppm2_min", "ppm2_max"])
+    for c in ("ppm2_medio", "ppm2_min", "ppm2_max"):
+        df[c] = df[c] / 100
+    df = df.sort_values("ppm2_medio", ascending=False)
+    st.write(f"**{int(df['anuncios'].sum())} anúncios** em **{len(df)} bairros** com 5+ anúncios")
+    tab1, tab2 = st.tabs(["Preço/m² por bairro", "Tabela"])
+    with tab1:
+        fig = px.bar(df.head(40), x="bairro", y="ppm2_medio", color="anuncios", title="Preço médio por m² (R$) — 40 bairros mais caros",
+                     labels={"bairro": "Bairro", "ppm2_medio": "R$/m²", "anuncios": "Anúncios"}, color_continuous_scale="Blues")
+        st.plotly_chart(fig, use_container_width=True)
+    with tab2:
+        st.dataframe(df, use_container_width=True, hide_index=True,
+                     column_config={c: st.column_config.NumberColumn(format="R$ %d") for c in ("ppm2_medio", "ppm2_min", "ppm2_max")})
 
-    df = pd.DataFrame(records)
-
-    if df.empty:
-        st.info("Imóveis cadastrados ainda não possuem dados completos de preço e metragem.")
-    else:
-        st.write(f"Tamanho da amostra analisada: **{len(df)} anúncios**")
-
-        tab1, tab2, tab3 = st.tabs(["Distribuição de Preços", "Preço por m² por Bairro", "Preço vs Metragem"])
-
-        with tab1:
-            fig_hist = px.histogram(
-                df,
-                x="preco",
-                nbins=20,
-                title="Distribuição de Preço dos Imóveis (R$)",
-                labels={"preco": "Preço (R$)"},
-                color_discrete_sequence=["#1f77b4"],
-            )
-            st.plotly_chart(fig_hist, use_container_width=True)
-
-        with tab2:
-            df_bairro = df.groupby("bairro")["preco_m2"].mean().reset_index()
-            fig_bar = px.bar(
-                df_bairro,
-                x="bairro",
-                y="preco_m2",
-                title="Valor Médio do m² por Bairro (R$/m²)",
-                labels={"bairro": "Bairro", "preco_m2": "Preço Médio / m² (R$)"},
-                color="preco_m2",
-                color_continuous_scale="Blues",
-            )
-            st.plotly_chart(fig_bar, use_container_width=True)
-
-        with tab3:
-            fig_scatter = px.scatter(
-                df,
-                x="area_m2",
-                y="preco",
-                color="bairro",
-                size="preco_m2",
-                hover_data=["titulo", "quartos"],
-                title="Relação Preço x Metragem Útil",
-                labels={"area_m2": "Área Útil (m²)", "preco": "Preço (R$)"},
-            )
-            st.plotly_chart(fig_scatter, use_container_width=True)
+    st.subheader("Distribuição de preços")
+    prices = session.scalars(select(Listing.price if op == "sale" else Listing.rent_price).where(*base.whereclause.clauses).limit(20000)).all()
+    if prices:
+        s = pd.Series([p / 100 for p in prices if p])
+        s = s[s <= s.quantile(0.98)]
+        st.plotly_chart(px.histogram(s, nbins=40, labels={"value": "Preço (R$)"}, title="Histograma de preços (até o percentil 98)"), use_container_width=True)

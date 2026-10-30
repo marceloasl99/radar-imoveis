@@ -1,0 +1,10 @@
+[Unit]
+Description=Timer semanal (domingo 02:00) para varredura completa do Radar Imobiliário
+
+[Timer]
+OnCalendar=Sun *-*-* 02:00:00
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

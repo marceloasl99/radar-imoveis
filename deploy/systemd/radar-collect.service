@@ -1,6 +1,7 @@
 [Unit]
-Description=Radar Imobiliário — Coleta Agendada de Anúncios
-After=network.target
+Description=Radar Imobiliário — Coleta Agendada de Anúncios (todas as fontes aprovadas)
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
@@ -9,6 +10,11 @@ Group=radar
 WorkingDirectory=/opt/radar-imobiliario/app
 Environment="PYTHONPATH=/opt/radar-imobiliario/app/src"
 Environment="RADAR_ENV_FILE=/etc/radar-imobiliario/.env"
-ExecStart=/opt/radar-imobiliario/venv/bin/radar collect
+# Fontes mais produtivas primeiro; fontes com 3+ execuções vazias seguidas ficam para a rodada semanal.
+ExecStart=/opt/radar-imobiliario/venv/bin/radar collect --all --skip-empty 3
+# Completa campos ausentes visitando páginas de detalhe (limite por execução em RADAR_ENRICH_LIMIT_PER_RUN)
+ExecStartPost=/opt/radar-imobiliario/venv/bin/radar enrich
+TimeoutStartSec=5h
+Nice=10
 StandardOutput=journal
 StandardError=journal

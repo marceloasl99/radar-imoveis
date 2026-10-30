@@ -46,14 +46,19 @@ def test_compute_price_per_m2():
 
 def test_compute_completeness():
     full = {
+        "operation": "sale",
         "price": 50000000,
         "area_useful_m2": 70.0,
         "bedrooms": 2,
+        "bathrooms": 1,
+        "parking_spaces": 1,
+        "street": "Rua dos Pinheiros",
         "neighborhood": "Pinheiros",
         "city": "São Paulo",
         "canonical_url": "http://example.com/1",
     }
     assert compute_completeness(full) == 1.0
+    assert compute_completeness(dict(full, neighborhood="Desconhecido")) < 1.0
 
     partial = {
         "price": 50000000,

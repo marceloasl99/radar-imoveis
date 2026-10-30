@@ -35,6 +35,8 @@ class CollectionRun(Base):
     items_rejected: Mapped[int] = mapped_column(Integer, default=0)
     http_errors: Mapped[int] = mapped_column(Integer, default=0)
     parse_errors: Mapped[int] = mapped_column(Integer, default=0)
+    items_inactivated: Mapped[int] = mapped_column(Integer, default=0)
+    items_enriched: Mapped[int] = mapped_column(Integer, default=0)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     triggered_by: Mapped[str] = mapped_column(String(50), default="manual")  # manual, timer, cli

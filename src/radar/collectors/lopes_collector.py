@@ -1,177 +1,201 @@
+"""Coletor Lopes (lopes.com.br) — lê o estado Angular (`ng-state`) das páginas de busca.
+
+Cada página de busca traz `products.content` com até 23 imóveis e `products.totalPages`.
+A paginação é por caminho: `/busca/venda/br/sp/sao-paulo/apartamento/pagina/N`.
+"""
+
+import json
 import logging
 import re
-import time
+from collections.abc import Callable
+from typing import ClassVar
 
-import httpx
 from bs4 import BeautifulSoup
 
-from ..domain.normalization import (
-    compute_completeness,
-    compute_content_hash,
-    compute_price_per_m2,
-    parse_brl_price,
-)
+from ..domain.geo_sp import BAIRROS_SP, strip_accents
+from ..domain.normalization import parse_brl_price
 from ..domain.policies import BlockedError
+from ..settings import settings
 from .base import BaseCollector, CollectionResult
+from .common import build_item, is_acceptable
+from .http_html import make_client, polite_get
 
 logger = logging.getLogger(__name__)
 
 
-class LopesCollector(BaseCollector):
-    """
-    Coletor para a Lopes Imóveis (São Paulo, SP).
-    Extrai anúncios reais diretamente das páginas de listagem públicas.
-    """
+def parse_ng_state_products(html: str) -> tuple[list[dict], int]:
+    """Extrai (produtos, total_de_paginas) do script ng-state. (lista vazia, 0) se ausente."""
+    soup = BeautifulSoup(html, "html.parser")
+    script = soup.find("script", id="ng-state")
+    if not script or not script.string:
+        return [], 0
+    try:
+        data = json.loads(script.string)
+    except Exception:
+        return [], 0
+    for v in data.values():
+        if isinstance(v, dict) and isinstance(v.get("b"), dict) and "products" in v["b"]:
+            prods = v["b"]["products"]
+            return list(prods.get("content") or []), int(prods.get("totalPages") or 0)
+    return [], 0
 
+
+def product_to_item(prod: dict, source_id: int, operation: str, base_url: str) -> dict | None:
+    sku = prod.get("sku") or prod.get("id")
+    if not sku:
+        return None
+    url = f"{base_url}/imovel/{sku}/"
+    price = parse_brl_price(prod.get("sellingPriceFormat") or prod.get("priceFormat") or "")
+    condo = None
+    sub = prod.get("subPrice") or ""
+    if "condom" in sub.lower():
+        condo = parse_brl_price(sub)
+    area = bed = bath = park = suites = None
+    for attr in prod.get("attributes", []) or []:
+        atype, aval = attr.get("type", ""), str(attr.get("value", ""))
+        m = re.search(r"(\d+(?:[.,]\d+)?)", aval)
+        if not m:
+            continue
+        num = float(m.group(1).replace(",", "."))
+        if atype == "area_attr":
+            area = num
+        elif atype == "bedroom_attr":
+            bed = int(num)
+        elif atype == "bathroom_attr":
+            bath = int(num)
+        elif atype == "parking_lots_attr":
+            park = int(num)
+        elif atype == "suite_attr":
+            suites = int(num)
+    neighborhood_text = prod.get("neighborhood") or ""
+    street = prod.get("street") or None
+    title = prod.get("name") or prod.get("imageAlternateText") or ""
+    return build_item(
+        source_id=source_id,
+        canonical_url=url,
+        operation=operation,
+        title=title,
+        external_id=sku,
+        price=price,
+        area_useful_m2=area,
+        bedrooms=bed,
+        bathrooms=bath,
+        suites=suites,
+        parking_spaces=park,
+        condo_fee=condo,
+        neighborhood_text=neighborhood_text,
+        street=street,
+        type_hint=prod.get("type"),
+    )
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", strip_accents(name).lower()).strip("-")
+
+
+# A busca da Lopes devolve no máximo 20 páginas por consulta; para ir além, a consulta é
+# repartida por bairro quando a consulta geral atinge esse teto.
+LOPES_PAGE_CAP = 20
+BAIRRO_SLUGS: list[str] = list(dict.fromkeys(_slug(b) for b in BAIRROS_SP))
+
+
+class LopesCollector(BaseCollector):
     BASE_URL = "https://www.lopes.com.br"
 
-    def collect(self, profile=None, dry_run: bool = False, max_pages: int = 3) -> CollectionResult:
+    TIPOS: ClassVar[list[str]] = ["apartamento", "casa", "cobertura", "comercial", "terreno", ""]
+    OPERACOES: ClassVar[list[tuple[str, str]]] = [("sale", "venda"), ("rent", "aluguel")]
+    split_by_neighborhood: bool = True
+
+    def collect(
+        self,
+        profile=None,
+        dry_run: bool = False,
+        max_pages: int | None = None,
+        log_callback: Callable[[str], None] | None = None,
+        on_batch: Callable[[list[dict]], None] | None = None,
+    ) -> CollectionResult:
         self.check_permissions()
         result = CollectionResult()
+        max_pages = max_pages or self.source.max_pages or settings.max_pages_per_query
+        max_items = settings.max_items_per_source
 
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
-        }
+        def _log(msg: str):
+            logger.info("[Lopes] %s", msg)
+            if log_callback:
+                log_callback(msg)
 
-        # Páginas de busca de venda e aluguel em SP
-        search_urls = [
-            ("sale", f"{self.BASE_URL}/busca/venda/br/sp/sao-paulo"),
-            ("rent", f"{self.BASE_URL}/busca/aluguel/br/sp/sao-paulo"),
-        ]
+        seen: set[str] = set()
+        batch: list[dict] = []
 
-        seen_urls = set()
+        def _flush():
+            if on_batch and batch:
+                on_batch(list(batch))
+                batch.clear()
 
-        for op, base_search in search_urls:
-            for page in range(1, max_pages + 1):
-                url = f"{base_search}?pagina={page}"
-                time.sleep(self.source.default_delay_seconds)
+        def _run_query(client, op: str, base: str, label: str) -> int:
+            """Percorre as páginas de uma consulta. Devolve o total de páginas informado pela fonte."""
+            page, total_pages, empty_streak = 1, 1, 0
+            while page <= total_pages and page <= max_pages:
+                url = base if page == 1 else f"{base}/pagina/{page}"
                 result.pages_visited += 1
-
                 try:
-                    with httpx.Client(timeout=20.0, follow_redirects=True, headers=headers) as client:
-                        resp = client.get(url)
-                        if resp.status_code in (403, 429):
-                            raise BlockedError(f"Acesso bloqueado HTTP {resp.status_code} na Lopes")
-                        resp.raise_for_status()
-                        html = resp.text
+                    resp = polite_get(client, url, self.source.default_delay_seconds)
+                except BlockedError:
+                    raise
                 except Exception as e:
-                    logger.warning("Falha ao consultar página %s da Lopes: %s", url, e)
+                    logger.warning("Falha em %s: %s", url, e)
                     result.http_errors += 1
-                    continue
-
-                soup = BeautifulSoup(html, "html.parser")
-                cards = soup.find_all("a", href=re.compile(r"^/imovel/"))
-
-                if not cards:
-                    logger.info("Nenhum card encontrado na página %s da Lopes", url)
-                    break
-
-                for card in cards:
+                    return total_pages
+                if resp.status_code != 200:
+                    result.http_errors += 1
+                    return total_pages
+                prods, tp = parse_ng_state_products(resp.text)
+                if page == 1:
+                    total_pages = tp or 1
+                    _log(f"{label}: {total_pages} páginas (limite {max_pages})")
+                new_here = 0
+                for prod in prods:
                     result.items_found += 1
                     try:
-                        href = card.get("href")
-                        if not href or href in seen_urls:
-                            continue
-                        seen_urls.add(href)
-
-                        canonical_url = f"{self.BASE_URL}{href}"
-                        tokens = [s.strip() for s in card.stripped_strings if s.strip()]
-                        if not tokens:
-                            continue
-
-                        # Extrai ID
-                        ext_id = None
-                        parts = href.strip("/").split("/")
-                        if len(parts) >= 2:
-                            ext_id = parts[1]
-
-                        # Extrai Preço e Condo
-                        price = None
-                        condo = None
-                        area = None
-                        quartos = None
-                        banheiros = None
-                        vagas = None
-                        prop_type = "Apartamento"
-                        bairro = "São Paulo"
-                        address = "São Paulo, SP"
-
-                        for tok in tokens:
-                            if tok.startswith("R$") and price is None:
-                                price = parse_brl_price(tok)
-                            elif tok.startswith("Condo"):
-                                condo = parse_brl_price(tok)
-                            elif re.search(r"\d+\s*m²", tok):
-                                m_area = re.search(r"(\d+)\s*m²", tok)
-                                if m_area:
-                                    area = float(m_area.group(1))
-                            elif "quarto" in tok:
-                                m_q = re.search(r"(\d+)", tok)
-                                if m_q:
-                                    quartos = int(m_q.group(1))
-                            elif "banheiro" in tok:
-                                m_b = re.search(r"(\d+)", tok)
-                                if m_b:
-                                    banheiros = int(m_b.group(1))
-                            elif "vaga" in tok:
-                                m_v = re.search(r"(\d+)", tok)
-                                if m_v:
-                                    vagas = int(m_v.group(1))
-                            elif any(t in tok.lower() for t in ["apartamento", "casa", "sobrado", "cobertura", "studio", "loft", "sala"]):
-                                prop_type = tok.capitalize()
-                            elif "- São Paulo" in tok:
-                                address = tok
-                                clean_end = tok.replace("- São Paulo", "").strip()
-                                if "," in clean_end:
-                                    bairro = clean_end.split(",")[-1].strip()
-                                else:
-                                    bairro = clean_end.strip()
-
-                        title = f"{prop_type} com {quartos or ''} quartos no {bairro}"
-                        if len(tokens) > 1 and not tokens[1].startswith("R$") and not "m²" in tokens[1]:
-                            title = f"{tokens[1]} em {bairro} - São Paulo"
-
-                        price_per_m2 = compute_price_per_m2(price, area)
-
-                        item = {
-                            "source_id": self.source.id,
-                            "external_id": ext_id or f"lopes-{len(seen_urls)}",
-                            "canonical_url": canonical_url,
-                            "title": title,
-                            "operation": op,
-                            "property_type": prop_type.lower(),
-                            "price": price if op == "sale" else None,
-                            "rent_price": price if op == "rent" else None,
-                            "condo_fee": condo,
-                            "property_tax": None,
-                            "price_per_m2": price_per_m2,
-                            "area_useful_m2": area,
-                            "area_total_m2": area,
-                            "bedrooms": quartos,
-                            "bathrooms": banheiros,
-                            "parking_spaces": vagas,
-                            "state": "SP",
-                            "city": "São Paulo",
-                            "neighborhood": bairro,
-                            "address_public": address,
-                            "status": "active",
-                            "content_hash": compute_content_hash(canonical_url, title, price),
-                        }
-                        item["data_completeness"] = compute_completeness(item)
-
-                        if price or area:
-                            result.items_valid.append(item)
-                        else:
-                            result.items_rejected.append({"url": canonical_url, "reason": "Preço e área nulos"})
-
+                        item = product_to_item(prod, self.source.id, op, self.BASE_URL)
                     except Exception as e:
-                        logger.error("Erro ao processar card Lopes: %s", e)
                         result.parse_errors += 1
+                        logger.debug("Erro no produto Lopes: %s", e)
+                        continue
+                    if not item or item["external_id"] in seen:
+                        continue
+                    seen.add(item["external_id"])
+                    if is_acceptable(item):
+                        result.items_valid.append(item)
+                        batch.append(item)
+                        new_here += 1
+                    else:
+                        result.items_rejected.append({"url": item["canonical_url"], "reason": "sem preço e sem área"})
+                if len(batch) >= settings.commit_batch_size:
+                    _flush()
+                empty_streak = empty_streak + 1 if new_here == 0 else 0
+                if not prods or empty_streak >= 3 or len(result.items_valid) >= max_items:
+                    break
+                page += 1
+            return total_pages
 
-        result.summary = (
-            f"Coleta Lopes SP concluída: {len(result.items_valid)} anúncios válidos extraídos "
-            f"em {result.pages_visited} páginas."
-        )
+        with make_client() as client:
+            for op, op_path in self.OPERACOES:
+                for tipo in self.TIPOS:
+                    city_base = f"{self.BASE_URL}/busca/{op_path}/br/sp/sao-paulo"
+                    base = city_base + (f"/{tipo}" if tipo else "")
+                    tp = _run_query(client, op, base, f"{op_path}/{tipo or 'todos'}")
+                    if len(result.items_valid) >= max_items:
+                        break
+                    if tp >= LOPES_PAGE_CAP and tipo and self.split_by_neighborhood:
+                        for slug in BAIRRO_SLUGS:
+                            _run_query(client, op, f"{city_base}/{slug}/{tipo}", f"{op_path}/{slug}/{tipo}")
+                            if len(result.items_valid) >= max_items:
+                                break
+                if len(result.items_valid) >= max_items:
+                    _log(f"Teto de {max_items} itens atingido nesta execução.")
+                    break
+        _flush()
+        result.summary = f"Lopes: {len(result.items_valid)} anúncios válidos em {result.pages_visited} páginas."
+        _log(result.summary)
         return result

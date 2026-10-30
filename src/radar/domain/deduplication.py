@@ -1,43 +1,101 @@
+"""Detecção de anúncios equivalentes entre fontes diferentes (sem fusão automática)."""
+
+from sqlalchemy import and_, select
+from sqlalchemy.orm import Session
+
+from ..models.duplicate_candidate import DuplicateCandidate
 from ..models.listing import Listing
+
+MIN_SCORE = 0.70
+
+
+def score_pair(a: Listing, b: Listing) -> tuple[float, str]:
+    """Pontua a semelhança entre dois anúncios de fontes distintas (0..1) e explica o motivo."""
+    if a.source_id == b.source_id or a.operation != b.operation:
+        return 0.0, ""
+    score, reasons = 0.0, []
+    if a.neighborhood and b.neighborhood and a.neighborhood != "Desconhecido" and a.neighborhood == b.neighborhood:
+        score += 0.25
+        reasons.append("bairro")
+    if a.street and b.street and a.street.strip().lower() == b.street.strip().lower():
+        score += 0.20
+        reasons.append("rua")
+    if a.area_useful_m2 and b.area_useful_m2:
+        diff = abs(a.area_useful_m2 - b.area_useful_m2) / a.area_useful_m2
+        if diff <= 0.03:
+            score += 0.25
+            reasons.append("área")
+        elif diff <= 0.10:
+            score += 0.10
+    if a.bedrooms is not None and b.bedrooms is not None and a.bedrooms == b.bedrooms:
+        score += 0.10
+        reasons.append("quartos")
+    if a.parking_spaces is not None and b.parking_spaces is not None and a.parking_spaces == b.parking_spaces:
+        score += 0.05
+    pa, pb = a.effective_price, b.effective_price
+    if pa and pb:
+        diff = abs(pa - pb) / pa
+        if diff <= 0.03:
+            score += 0.20
+            reasons.append("preço")
+        elif diff <= 0.08:
+            score += 0.10
+    if a.property_type == b.property_type:
+        score += 0.05
+    return round(min(score, 1.0), 2), ", ".join(reasons)
 
 
 def find_possible_duplicates(target: Listing, candidates: list[Listing]) -> list[tuple[Listing, float]]:
-    """
-    Identifica possíveis duplicatas entre anúncios de fontes diferentes.
-    Retorna lista de (Listing, confiança de 0.0 a 1.0).
-    Critérios: mesmo bairro, mesma área útil (+- 5%), mesmos quartos, preço similar (+- 10%).
-    """
-    duplicates = []
-    for cand in candidates:
-        if cand.id == target.id or cand.source_id == target.source_id:
+    out = []
+    for c in candidates:
+        if c.id == target.id:
             continue
+        s, _ = score_pair(target, c)
+        if s >= MIN_SCORE:
+            out.append((c, s))
+    return sorted(out, key=lambda x: x[1], reverse=True)
 
-        score = 0.0
-        # Mesmo bairro
-        if target.neighborhood and cand.neighborhood:
-            if target.neighborhood.strip().lower() == cand.neighborhood.strip().lower():
-                score += 0.35
 
-        # Área útil similar (+- 5%)
-        if target.area_useful_m2 and cand.area_useful_m2:
-            diff_area = abs(target.area_useful_m2 - cand.area_useful_m2) / target.area_useful_m2
-            if diff_area <= 0.05:
-                score += 0.30
-            elif diff_area <= 0.15:
-                score += 0.15
+def candidates_query(listing: Listing):
+    """Consulta restrita por índice: mesmo bairro, operação, quartos, área ±10%."""
+    conds = [
+        Listing.id != listing.id,
+        Listing.source_id != listing.source_id,
+        Listing.operation == listing.operation,
+        Listing.status != "inactive",
+    ]
+    if listing.neighborhood and listing.neighborhood != "Desconhecido":
+        conds.append(Listing.neighborhood == listing.neighborhood)
+    else:
+        return None
+    if listing.bedrooms is not None:
+        conds.append(Listing.bedrooms == listing.bedrooms)
+    if listing.area_useful_m2:
+        conds.append(Listing.area_useful_m2.between(listing.area_useful_m2 * 0.9, listing.area_useful_m2 * 1.1))
+    else:
+        return None
+    return select(Listing).where(and_(*conds)).limit(200)
 
-        # Quartos iguais
-        if target.bedrooms is not None and cand.bedrooms is not None:
-            if target.bedrooms == cand.bedrooms:
-                score += 0.15
 
-        # Preço próximo (+- 10%)
-        if target.price and cand.price:
-            diff_price = abs(target.price - cand.price) / target.price
-            if diff_price <= 0.10:
-                score += 0.20
-
-        if score >= 0.70:
-            duplicates.append((cand, round(score, 2)))
-
-    return sorted(duplicates, key=lambda x: x[1], reverse=True)
+def detect_for_listings(session: Session, listings: list[Listing]) -> int:
+    """Registra pares candidatos para os anúncios informados. Retorna quantos pares novos."""
+    new_pairs = 0
+    for lst in listings:
+        q = candidates_query(lst)
+        if q is None:
+            continue
+        cands = list(session.scalars(q).all())
+        for cand, s in find_possible_duplicates(lst, cands):
+            a_id, b_id = sorted((lst.id, cand.id))
+            exists = session.scalar(
+                select(DuplicateCandidate.id).where(
+                    DuplicateCandidate.listing_a_id == a_id, DuplicateCandidate.listing_b_id == b_id
+                )
+            )
+            if exists:
+                continue
+            _, reason = score_pair(lst, cand)
+            session.add(DuplicateCandidate(listing_a_id=a_id, listing_b_id=b_id, score=s, reason=reason))
+            new_pairs += 1
+    session.flush()
+    return new_pairs

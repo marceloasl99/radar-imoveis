@@ -16,6 +16,14 @@ class SourceStatus(str, enum.Enum):
     BROKEN = "broken"
 
 
+class SourceHealth(str, enum.Enum):
+    UNKNOWN = "unknown"      # nunca coletada
+    OK = "ok"                # última coleta rendeu anúncios
+    LOW = "low"              # rendimento caiu mais de 50% vs. média anterior
+    EMPTY = "empty"          # coleta roda mas não extrai nada (parser ou rota quebrada)
+    ERROR = "error"          # última execução falhou
+
+
 class Source(Base):
     __tablename__ = "sources"
 
@@ -31,9 +39,13 @@ class Source(Base):
     policy_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     default_delay_seconds: Mapped[float] = mapped_column(Float, default=2.0)
     max_concurrency: Mapped[int] = mapped_column(Integer, default=1)
+    max_pages: Mapped[int | None] = mapped_column(Integer, nullable=True)  # limite de páginas por consulta
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    health: Mapped[str] = mapped_column(String(20), default=SourceHealth.UNKNOWN.value)
+    last_yield: Mapped[int] = mapped_column(Integer, default=0)  # válidos na última execução
+    consecutive_empty_runs: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
