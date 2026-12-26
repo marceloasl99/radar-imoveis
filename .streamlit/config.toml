@@ -13,5 +13,5 @@ dataframeHeaderTextColor = "#f8fafc"
 [server]
 headless = true
 enableCORS = false
-enableXsrfProtection = false
+enableXsrfProtection = true
 maxUploadSize = 50

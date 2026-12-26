@@ -17,6 +17,16 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
     cursor.execute("PRAGMA busy_timeout=30000")
     cursor.execute("PRAGMA cache_size=-65536")  # 64 MB
     cursor.close()
+    try:  # função SQL usada pelo filtro de região (mapa)
+        from ..domain.geo_regions import listing_in_region
+
+        dbapi_connection.create_function(
+            "in_region", 6,
+            lambda lat, lon, nb, lid, gj, approx: 1 if listing_in_region(lat, lon, nb, lid or 0, gj, bool(approx)) else 0,
+            deterministic=True,
+        )
+    except Exception:  # pragma: no cover
+        pass
 
 
 def get_engine(db_path: Path | None = None):

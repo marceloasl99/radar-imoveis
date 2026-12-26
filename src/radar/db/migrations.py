@@ -16,7 +16,9 @@ def _config(db_path=None) -> Config:
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "alembic"))
     engine = get_engine(db_path)
-    cfg.set_main_option("sqlalchemy.url", str(engine.url))
+    url = f"sqlite:///{engine.url.database}".replace(chr(92), "/").replace("%", "%%")
+    engine.dispose()
+    cfg.set_main_option("sqlalchemy.url", url)
     return cfg
 
 

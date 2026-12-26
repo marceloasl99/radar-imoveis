@@ -8,7 +8,6 @@ import logging
 from collections.abc import Callable
 
 from bs4 import BeautifulSoup
-from playwright.sync_api import sync_playwright
 
 from ..domain.normalization import (
     extract_publication_date,
@@ -64,6 +63,10 @@ class HeadlessBrowserCollector(BaseCollector):
         seen_urls = set()
 
         try:
+            from playwright.sync_api import (
+                sync_playwright,  # opcional: instalado só no modo navegador
+            )
+
             with sync_playwright() as p:
                 browser = p.chromium.launch(
                     headless=True,

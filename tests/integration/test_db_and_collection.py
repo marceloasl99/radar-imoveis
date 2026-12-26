@@ -1,4 +1,4 @@
-import tempfile
+﻿import tempfile
 from pathlib import Path
 
 from sqlalchemy import select
@@ -22,7 +22,7 @@ def _fresh_session(tmpdir):
 
 
 def test_full_pipeline_with_fixture():
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         session = _fresh_session(tmpdir)
         source_repo = SourceRepository(session)
         src = source_repo.create(name="Imobiliária Demonstração SP", domain="localhost", connector_type="fixture",
@@ -58,7 +58,7 @@ def test_full_pipeline_with_fixture():
 
 
 def test_upsert_by_external_id_and_price_history_and_lifecycle():
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         session = _fresh_session(tmpdir)
         src = SourceRepository(session).create(name="F", domain="f.com", connector_type="fixture", status=SourceStatus.APPROVED)
         repo = ListingRepository(session)
@@ -94,7 +94,7 @@ def test_migration_upgrade_on_legacy_db():
 
     from radar.db.migrations import upgrade
 
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_file = Path(tmpdir) / "legacy.db"
         con = sqlite3.connect(db_file)
         con.executescript("""
@@ -132,5 +132,5 @@ def test_migration_upgrade_on_legacy_db():
         assert con.execute("select count(*) from listing_snapshots where listing_id=2").fetchone()[0] == 2
         assert con.execute("select status from collection_runs").fetchone()[0] == "FAILED"
         assert con.execute("select count(*) from listings_fts").fetchone()[0] == 1
-        assert con.execute("select version_num from alembic_version").fetchone()[0] == "0002_quality_scale"
+        assert con.execute("select version_num from alembic_version").fetchone()[0] == "0003_usability"
         con.close()

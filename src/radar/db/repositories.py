@@ -1,12 +1,15 @@
 import json
 import re
+from datetime import datetime
 
-from sqlalchemy import desc, func, select, text
+from sqlalchemy import and_, desc, exists, func, or_, select, text
 from sqlalchemy.orm import Session
 
+from ..domain.geo_regions import region_bbox
 from ..models import (
     CollectionRun,
     Listing,
+    ListingMark,
     ListingSnapshot,
     RunStatus,
     SearchProfile,
@@ -225,10 +228,52 @@ class ListingRepository:
         order_by: str = "price_asc",
         limit: int = 100,
         offset: int = 0,
+        property_types: list[str] | None = None,
+        neighborhoods: list[str] | None = None,
+        region_geojson: str | None = None,
+        include_approx: bool = False,
+        max_vs_median: float | None = None,
+        new_since: datetime | None = None,
+        price_dropped_since: datetime | None = None,
+        min_sources: int | None = None,
+        exclude_discarded: bool = False,
+        only_marked: bool = False,
+        has_coordinates: bool = False,
     ) -> tuple[list[Listing], int]:
         stmt = select(Listing)
         if status:
             stmt = stmt.where(Listing.status == status)
+        if property_types:
+            stmt = stmt.where(Listing.property_type.in_(property_types))
+        if neighborhoods:
+            stmt = stmt.where(Listing.neighborhood.in_(neighborhoods))
+        if max_vs_median is not None:
+            stmt = stmt.where(Listing.price_vs_median_pct <= max_vs_median)
+        if new_since is not None:
+            stmt = stmt.where(Listing.first_seen_at >= new_since)
+        if price_dropped_since is not None:
+            stmt = stmt.where(exists().where(
+                ListingSnapshot.listing_id == Listing.id,
+                ListingSnapshot.change_summary.like("Preço alterado%"),
+                ListingSnapshot.observed_at >= price_dropped_since,
+            ))
+        if min_sources:
+            stmt = stmt.where(Listing.seen_in_sources >= min_sources)
+        if exclude_discarded:
+            stmt = stmt.where(~exists().where(ListingMark.listing_id == Listing.id, ListingMark.stage == "discarded"))
+        if only_marked:
+            stmt = stmt.where(exists().where(ListingMark.listing_id == Listing.id))
+        if has_coordinates:
+            stmt = stmt.where(Listing.latitude.isnot(None), Listing.longitude.isnot(None))
+        if region_geojson:
+            box = region_bbox(region_geojson)
+            if box:
+                inside_box = and_(Listing.latitude.between(box[0], box[1]), Listing.longitude.between(box[2], box[3]))
+                stmt = stmt.where(or_(inside_box, Listing.latitude.is_(None)) if include_approx else inside_box)
+            stmt = stmt.where(func.in_region(
+                Listing.latitude, Listing.longitude, Listing.neighborhood, Listing.id, region_geojson,
+                1 if include_approx else 0,
+            ) == 1)
         if city:
             stmt = stmt.where(func.lower(Listing.city) == city.lower())
         if operation:
@@ -294,6 +339,25 @@ class ListingRepository:
             select(Listing.neighborhood).where(Listing.status == "active", Listing.neighborhood != "Desconhecido").distinct().order_by(Listing.neighborhood)
         ).all()
         return [r[0] for r in rows if r[0]]
+
+    def get(self, listing_id: int) -> Listing | None:
+        return self.session.get(Listing, listing_id)
+
+    def snapshots(self, listing_id: int) -> list[ListingSnapshot]:
+        return list(self.session.scalars(
+            select(ListingSnapshot).where(ListingSnapshot.listing_id == listing_id).order_by(ListingSnapshot.observed_at)
+        ).all())
+
+    def similar(self, lst: Listing, limit: int = 6) -> list[Listing]:
+        stmt = select(Listing).where(
+            Listing.status == "active", Listing.id != lst.id, Listing.operation == lst.operation,
+            Listing.neighborhood == lst.neighborhood, Listing.property_type == lst.property_type,
+        )
+        if lst.area_useful_m2:
+            stmt = stmt.where(Listing.area_useful_m2.between(lst.area_useful_m2 * 0.85, lst.area_useful_m2 * 1.15))
+        if lst.bedrooms is not None:
+            stmt = stmt.where(Listing.bedrooms == lst.bedrooms)
+        return list(self.session.scalars(stmt.order_by(Listing.price_per_m2.asc().nullslast()).limit(limit)).all())
 
     def quality_flag_counts(self) -> dict[str, int]:
         counts: dict[str, int] = {}

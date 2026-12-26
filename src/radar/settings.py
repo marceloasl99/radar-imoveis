@@ -12,7 +12,10 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    db_path: Path = Path("/var/lib/radar-imobiliario/radar.db")
+    # Linux (produção): /var/lib/...; demais sistemas: ./data/radar.db
+    db_path: Path = (
+        Path("/var/lib/radar-imobiliario/radar.db") if os.name == "posix" else Path("data/radar.db")
+    )
     log_level: str = "INFO"
     streamlit_host: str = "127.0.0.1"
     streamlit_port: int = 8501

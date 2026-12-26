@@ -23,6 +23,7 @@ class Listing(Base):
         Index("ix_listings_status_op_type", "status", "operation", "property_type"),
         Index("ix_listings_status_neigh_price", "status", "neighborhood", "price"),
         Index("ix_listings_status_score", "status", "opportunity_score"),
+        Index("ix_listings_latlon", "latitude", "longitude"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

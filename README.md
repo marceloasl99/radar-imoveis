@@ -110,7 +110,8 @@ radar-imobiliario/
 │   ├── env.py
 │   └── versions/
 │       ├── 0001_baseline.py          # esquema original (v1.0)
-│       └── 0002_quality_scale.py     # qualidade, duplicatas, índices, FTS5 e limpeza de dados
+│       ├── 0002_quality_scale.py     # qualidade, duplicatas, índices, FTS5 e limpeza de dados
+│       └── 0003_usability.py         # marcações, regiões, buscas salvas, notificações e índice geográfico
 ├── .env.example                # variáveis de ambiente sem segredos
 ├── .streamlit/config.toml      # tema escuro e opções do servidor
 ├── src/radar/
@@ -121,6 +122,7 @@ radar-imobiliario/
 │   ├── db/                     # engine.py, repositories.py, fts.py, migrations.py
 │   ├── domain/
 │   │   ├── geo_sp.py           # bairros e distritos de SP, aliases, separação rua/bairro
+│   │   ├── geo_regions.py      # centroides de SP, polígono/círculo (GeoJSON) e filtro por região
 │   │   ├── normalization.py    # preço, área, inteiros, tipo, título, URL canônica, hash
 │   │   ├── validation.py       # faixas plausíveis, flags e quality_score
 │   │   ├── deduplication.py    # pontuação de pares entre fontes
@@ -141,10 +143,15 @@ radar-imobiliario/
 │   │   ├── collection_service.py   # execução, persistência, ciclo de vida, saúde
 │   │   ├── enrichment_service.py   # visita páginas de detalhe
 │   │   ├── maintenance_service.py  # renormalização, duplicatas, pontuação
-│   │   └── export_service.py       # CSV seguro
+│   │   ├── export_service.py       # CSV seguro
+│   │   ├── filters.py              # filtros serializáveis (Explorar, Mapa e buscas salvas)
+│   │   ├── user_service.py         # marcações, regiões, buscas salvas e notificações
+│   │   ├── alert_service.py        # geração de alertas dentro do app
+│   │   └── import_service.py       # importação manual CSV/Excel e carga de demonstração
 │   └── dashboard/
-│       ├── app.py              # página principal (tabela, filtros, rodapé)
-│       └── pages/              # Pesquisa, Análise, Histórico, Fontes e Execuções, Duplicatas
+│       ├── app.py                  # ponto de entrada e menu superior (st.navigation)
+│       ├── common.py               # sessão, filtros laterais, tabela e ficha do imóvel
+│       └── views/                  # explorar, mapa, minha_lista, buscas, mercado, comparar, admin
 ├── tests/
 │   ├── unit/                   # normalização, geografia, validação, parsers, deduplicação
 │   ├── integration/            # pipeline completo, upsert, ciclo de vida, migração de base legada
@@ -154,6 +161,7 @@ radar-imobiliario/
 │   └── nginx/                  # referência de proxy reverso
 └── scripts/
     ├── backup.sh               # cópia consistente do SQLite com rotação de 14 dias
+    ├── dev.ps1                 # setup e execução local no Windows
     ├── import_and_search_sources.py
     ├── run_batch_collection.py # compatibilidade: chama `radar collect --all`
     └── mass_collect_all.py     # compatibilidade: chama `radar collect --all --limit`
@@ -285,29 +293,29 @@ Tipos de conector: `lopes`, `chavesnamao`, `http_html` (genérico), `browser` e 
 |---|---|
 | `radar runs --limit 20` | Lista as execuções recentes com achados, novos e inativados |
 | `radar healthcheck` | Mostra contagens, alertas de qualidade e o caminho do banco |
+| `radar alerts run` | Gera alertas dentro do app (novos em buscas salvas, quedas de preço, inativação) |
+| `radar demo [--n 600]` | Cria um banco com anúncios fictícios para testar o app sem coletar |
+| `radar dashboard [--port 8501]` | Inicia o painel web (Streamlit) |
+
+No Windows, você também pode usar `.\scripts\dev.ps1 -Demo` para criar o ambiente virtual, aplicar migrações, gerar os dados de demonstração e abrir o dashboard.
 
 ---
 
 ## Dashboard
 
-Acesso em `http://<servidor>/radar/`, disponível somente pela rede interna ou VPN.
+Acesso em `http://<servidor>/radar/` (ou `http://localhost:8501` em desenvolvimento). O painel usa menu superior fixo (`st.navigation`) e filtros recolhíveis na barra lateral.
 
-### Página principal
-
-- **Barra superior fixa** com contador de anúncios, filtro rápido por tipo e botão de filtros avançados.
-- **Filtros avançados** em popup: bairro, faixa de preço (em mil reais), operação, tipo, área, quartos, vagas, qualidade mínima, score mínimo, ordenação, busca livre e fonte.
-- **Tabela** com 200 linhas por página, colunas de score, diferença para a mediana do bairro, preço/m², condomínio, fontes em que o imóvel aparece, alertas de qualidade e link para o anúncio original.
-- **Rodapé** com paginação, limpeza de filtros, botão **🚀 Coletar** (dispara coleta em segundo plano) e exportação CSV de até 20 mil linhas.
-
-### Demais páginas
-
-| Página | Conteúdo |
+| Menu | Conteúdo |
 |---|---|
-| **Pesquisa** | Pesquisa com filtros de bairro, busca livre, qualidade e ordenação |
-| **Análise** | Preço por m² por bairro (mediana e intervalo) e histograma de preços |
-| **Histórico** | Somente eventos de alteração de preço |
-| **Fontes e Execuções** | Saúde de cada fonte, alertas de qualidade e execuções recentes |
-| **Duplicatas** | Pares do mesmo imóvel em fontes diferentes, com diferença de preço |
+| **🏠 Explorar** | Tabela paginada com filtros laterais (múltiplos bairros, grupo Studio/Kitnet no SQL, atalhos prontos, chips removíveis), escolha de colunas, salvar busca, exportação CSV e abertura da **Ficha do imóvel** |
+| **🗺️ Mapa** | Mapa interativo (`streamlit-folium`) onde você desenha **retângulo, polígono ou círculo** para selecionar imóveis; permite salvar regiões reutilizáveis no Explorar, nas Buscas e no Mercado |
+| **⭐ Minha Lista** | Imóveis marcados organizados por etapa (*Interessado*, *Visitar*, *Visitado*, *Proposta*, *Descartado*), com nota, etiquetas, variação de preço desde a marcação e exportação CSV |
+| **🔔 Buscas e Alertas** | Caixa de notificações dentro do app (com contador no menu), buscas salvas com contagem de novos imóveis e gestão de regiões salvas |
+| **📊 Mercado** | Indicadores gerais, mediana de preço/m² por bairro (intervalo P25–P75), ranking dos bairros mais baratos e caros, distribuição e evolução semanal (com filtro opcional por região salva) |
+| **⚖️ Comparar** | Comparação lado a lado de 2 a 4 imóveis com destaque verde para o melhor valor de cada linha |
+| **⚙️ Administração** | Gestão de fontes (aprovar, pausar, coletar, cadastrar), execuções com atualização automática, alertas de qualidade, duplicatas, importação manual CSV/Excel e manutenção em segundo plano |
+
+A **Ficha do imóvel** (diálogo) exibe métricas completas, gráfico de histórico de preço, alertas de qualidade explicados, mini-mapa (exato ou aproximado pelo centro do bairro), duplicatas em outras fontes, imóveis semelhantes e controles da Minha Lista.
 
 ---
 
@@ -552,7 +560,7 @@ Teste a restauração periodicamente em uma cópia, sem tocar na base em uso.
 ## Testes e qualidade de código
 
 ```bash
-venv/bin/pytest                # 25 testes unitários e de integração
+venv/bin/pytest                # 36 testes unitários e de integração
 venv/bin/ruff check src tests  # estilo e erros comuns
 ```
 
@@ -563,7 +571,11 @@ venv/bin/ruff check src tests  # estilo e erros comuns
 | `tests/unit/test_collector_parsers.py` | Parsers da Lopes, da Chaves na Mão, JSON-LD e URLs de anúncio |
 | `tests/unit/test_deduplication.py` | Pontuação de pares entre fontes |
 | `tests/unit/test_policies.py` | Estados de conformidade das fontes |
+| `tests/unit/test_geo_regions.py` | Polígonos, círculos, furos, bbox, centroides e regra exata vs. aproximada |
+| `tests/unit/test_filters.py` | Normalização, chips e conversão de filtros (incluindo grupo Studio/Kitnet e atalhos) |
 | `tests/integration/test_db_and_collection.py` | Pipeline completo, upsert por código externo, histórico de preço, ciclo de vida e migração de base legada |
+| `tests/integration/test_alerts_and_import.py` | Marcações, regiões, buscas salvas, alertas no app, importação CSV e carga de demonstração |
+| `tests/integration/test_dashboard_smoke.py` | Testes de fumaça das páginas do dashboard via `streamlit.testing.v1.AppTest` |
 
 Os testes usam bancos temporários e não dependem de rede.
 
@@ -577,6 +589,7 @@ O esquema é versionado com Alembic. O comando `radar db upgrade` é idempotente
 |---|---|
 | `0001_baseline` | Esquema original (v1.0) |
 | `0002_quality_scale` | Novas colunas, `duplicate_candidates`, índices compostos, FTS5 com gatilhos e limpeza de dados legados (duplicatas por código, valores padrão inventados, ruas gravadas como bairro) |
+| `0003_usability` | Tabelas `listing_marks`, `regions`, `saved_searches`, `notifications` e índice `(latitude, longitude)` |
 
 Para criar uma nova migração:
 
@@ -640,6 +653,7 @@ venv/bin/alembic revision -m "descricao"
 
 | Versão | Data | Principais mudanças |
 |---|---|---|
+| 2.1.0 | 26/12/2026 | Menu superior (`st.navigation`), filtros laterais persistentes com múltiplos bairros e correção do filtro Studio/Kitnet no SQL, ficha do imóvel com histórico e mini-mapa, página **Mapa** com desenho de área e regiões salvas, **Minha Lista** por etapas, **Buscas salvas e alertas** dentro do app, **Comparar**, **Mercado** com evolução semanal e filtro por região, **Administração** com gestão de fontes, auto-refresh, importação CSV/Excel e manutenção, CLI `radar demo` / `radar dashboard` / `radar alerts run`, `scripts/dev.ps1` e proteção XSRF reativada |
 | 2.0.0 | 30/10/2026 | Migrações Alembic, paginação real da Lopes e da Chaves na Mão, coletor genérico por sitemap, validação e nota de qualidade, bairros canônicos, ciclo de vida, duplicatas entre fontes, score de oportunidade, FTS5, dashboard paginado e coleta em segundo plano |
 | 1.0.0 | 28/10/2026 | Primeira versão: coleta básica, dashboard com filtros, persistência em SQLite, implantação com systemd e Nginx |
 

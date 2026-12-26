@@ -168,6 +168,10 @@ def collect_command(source_id, collect_all, browser, limit, max_pages, skip_rece
         from .services.maintenance_service import run_post_collection
 
         run_post_collection(session, log=lambda m: click.echo(m))
+        from .services.alert_service import run_alerts
+
+        res = run_alerts(session)
+        click.echo(f"Alertas: {res['searches']} de buscas salvas, {res['marked']} de imóveis marcados")
 
 
 @main.command("enrich")
@@ -239,6 +243,52 @@ def healthcheck():
     except Exception as e:
         click.echo(f"✗ Falha no healthcheck: {e}")
         sys.exit(1)
+
+
+@main.group()
+def alerts():
+    """Alertas dentro do app"""
+
+
+@alerts.command("run")
+def alerts_run():
+    """Gera notificações: novos imóveis em buscas salvas, quedas de preço e anúncios fora do ar"""
+    from .services.alert_service import run_alerts
+
+    res = run_alerts(get_session())
+    click.echo(f"✓ Alertas gerados: {res['searches']} de buscas salvas, {res['marked']} de imóveis marcados")
+
+
+@main.command("demo")
+@click.option("--n", type=int, default=600, help="Quantidade de anúncios fictícios")
+def demo_command(n):
+    """Cria um banco com anúncios fictícios para testar o app (sem coletar da internet)"""
+    from .db.migrations import upgrade
+    from .services.import_service import load_demo
+    from .services.maintenance_service import dedup_all, run_post_collection
+
+    upgrade()
+    session = get_session()
+    total = load_demo(session, n=n)
+    dedup_all(session)
+    run_post_collection(session)
+    click.echo(f"✓ {total} anúncios fictícios carregados em {settings.db_path}")
+    click.echo("Abra o painel com: radar dashboard")
+
+
+@main.command("dashboard")
+@click.option("--port", type=int, default=8501)
+@click.option("--no-browser", is_flag=True)
+def dashboard_command(port, no_browser):
+    """Inicia o painel web (Streamlit)"""
+    import subprocess
+    from pathlib import Path
+
+    app = Path(__file__).parent / "dashboard" / "app.py"
+    cmd = [sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(port)]
+    if no_browser:
+        cmd += ["--server.headless", "true"]
+    sys.exit(subprocess.call(cmd))
 
 
 if __name__ == "__main__":

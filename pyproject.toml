@@ -4,12 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "radar-imobiliario"
-version = "0.2.0"
+version = "2.1.0"
 description = "Plataforma local de pesquisa, coleta e análise de anúncios imobiliários"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "streamlit>=1.38.0",
+    "streamlit>=1.46.0",
+    "folium>=0.17.0",
+    "streamlit-folium>=0.22.0",
     "httpx>=0.27.0",
     "beautifulsoup4>=4.12.0",
     "lxml>=5.0.0",
