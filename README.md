@@ -8,6 +8,24 @@ O sistema coleta anúncios de fontes autorizadas (portais e imobiliárias), padr
 
 ---
 
+## Capturas de tela (dados fictícios)
+
+> **Nota:** Todas as capturas abaixo foram geradas com **dados fictícios de demonstração** (comando `radar demo`), não representando anúncios ou preços reais.
+
+### Explorar
+![Tela Explorar — dados fictícios](docs/screenshots/explorar.png)
+
+### Mapa com seleção por região
+![Tela Mapa — dados fictícios](docs/screenshots/mapa.png)
+
+### Análise de Mercado
+![Tela Mercado — dados fictícios](docs/screenshots/mercado.png)
+
+### Administração
+![Tela Administração — dados fictícios](docs/screenshots/administracao.png)
+
+---
+
 ## Sumário
 
 - [Funcionalidades](#funcionalidades)
